@@ -33,6 +33,8 @@ const MAX_PROFILES = 20;
 const OPENROUTER_ORIGIN = 'https://openrouter.ai';
 const GROQ_ORIGIN = 'https://api.groq.com';
 const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
+// Providers documented to accept stream_options; others keep their exact request and are estimated.
+const USAGE_STREAM_ORIGINS = new Set([ANTHROPIC_ORIGIN, 'https://api.openai.com', OPENROUTER_ORIGIN]);
 const GROQ_REASONING_MODELS = new Set([
   'openai/gpt-oss-20b',
   'openai/gpt-oss-120b',
@@ -1320,7 +1322,13 @@ export class InferenceApi {
               message.content.some((part) => part?.type === 'image_url')),
         );
         if (imageRequest && !this.config.vision) throw imagesUnsupported();
-        if (this.budget) {
+        // Only paid API traffic is metered: loopback servers are free and ChatGPT plan usage
+        // is governed by the plan, not by the API budget.
+        if (
+          this.budget &&
+          this.config.authMode !== 'chatgpt' &&
+          !isLocalApiEndpoint(new URL(this.config.baseUrl))
+        ) {
           // The owner's approval can take a while; the provider deadline starts after it.
           clearTimeout(timeout);
           const { estimate, allowed } = await this.budget.gate({
@@ -1417,8 +1425,19 @@ export class InferenceApi {
             role: 'system',
             content: 'Return JSON matching this output schema: ' + JSON.stringify(input.format),
           });
-        if (meter && !ollama && payload.stream === true && this.config.authMode !== 'chatgpt')
-          payload = { ...payload, stream_options: { ...payload.stream_options, include_usage: true } };
+        if (
+          meter &&
+          !ollama &&
+          payload.stream === true &&
+          USAGE_STREAM_ORIGINS.has(new URL(this.config.baseUrl).origin)
+        )
+          payload = {
+            ...payload,
+            stream_options: {
+              ...payload.stream_options,
+              include_usage: payload.stream_options?.include_usage ?? true,
+            },
+          };
         stage = 'upstream';
         const key = await this.key();
         let response;
@@ -1506,8 +1525,9 @@ export class InferenceApi {
           this.lastChatRejection?.at === startedAt
         )
           this.lastChatRejection = { at: startedAt, status: 'budget' };
+        // 400 with x-should-retry keeps OpenAI-style clients from retrying or cooling down the key.
         const httpStatus = declined
-          ? 429
+          ? 400
           : Number.isInteger(error.providerStatus) &&
           error.providerStatus >= 400 &&
           error.providerStatus < 500
@@ -1531,7 +1551,12 @@ export class InferenceApi {
         });
         const message = publicApiError(error, this.lastFailure);
         if (!res.headersSent)
-          res.writeHead(httpStatus, { 'content-type': 'application/json' }).end(
+          res
+            .writeHead(httpStatus, {
+              'content-type': 'application/json',
+              ...(declined ? { 'x-should-retry': 'false' } : {}),
+            })
+            .end(
             JSON.stringify({
               error: {
                 message,
