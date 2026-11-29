@@ -99,3 +99,29 @@ test('the usage file holds only counts, windows and calibration', () => {
   assert.deepEqual(Object.keys(saved.week).sort(), windowKeys);
   assert.deepEqual(ledger.calibration(), { charsPerToken: 3.6, recentOutputs: { chat: [4] } });
 });
+
+test('lengthening the session mid-way keeps the active window visible and counted', () => {
+  const start = new Date(2026, 10, 29, 9, 0).getTime();
+  let now = start;
+  const ledger = new TokenLedger({ file: fileIn(), now: () => now });
+  ledger.load();
+  ledger.add({ origin: 'chat', model: 'm', input: 100000, output: 0, estimated: false, costUsd: null }, settings);
+  const longer = { ...settings, sessionHours: 24 };
+  now = start + 6 * HOUR;
+  ledger.add({ origin: 'chat', model: 'm', input: 200000, output: 0, estimated: false, costUsd: null }, longer);
+  const { session } = ledger.totals(longer);
+  assert.equal(session.total, 200000);
+  assert.equal(session.startedAt, start + 6 * HOUR);
+});
+
+test('changing the weekly reset day keeps the current week count', () => {
+  let now = new Date(2026, 10, 27, 12, 0).getTime();
+  const ledger = new TokenLedger({ file: fileIn(), now: () => now });
+  ledger.load();
+  ledger.add({ origin: 'chat', model: 'm', input: 500000, output: 0, estimated: false, costUsd: null }, settings);
+  const sunday = { ...settings, weekResetDay: 0 };
+  assert.equal(ledger.totals(sunday).week.total, 500000);
+  assert.equal(ledger.totals(settings).week.total, 500000);
+  now = new Date(2026, 10, 30, 1, 0).getTime();
+  assert.equal(ledger.totals(settings).week.total, 0);
+});

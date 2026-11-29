@@ -6,11 +6,11 @@ import { writeJsonAtomic } from '../../../packages/runtime/src/atomic-json.mjs';
 const HOUR = 3600000;
 const DEFAULT_CALIBRATION = Object.freeze({ charsPerToken: 3.5, recentOutputs: {} });
 
+/** One expiry rule for display and accounting: a stored window ends at its own resetsAt. */
 export function sessionStart(previous, now, hours) {
   const startedAt = previous?.startedAt;
-  return Number.isFinite(startedAt) && now >= startedAt && now < startedAt + hours * HOUR
-    ? startedAt
-    : now;
+  const resetsAt = Number.isFinite(previous?.resetsAt) ? previous.resetsAt : startedAt + hours * HOUR;
+  return Number.isFinite(startedAt) && now >= startedAt && now < resetsAt ? startedAt : now;
 }
 
 /** Start of the current week in local time; date arithmetic keeps DST days correct. */
@@ -89,7 +89,14 @@ export class TokenLedger {
   }
   currentWeek(settings, now) {
     const startedAt = weekStart(now, { day: settings.weekResetDay, hour: settings.weekResetHour });
-    if (this.state.week?.startedAt !== startedAt) this.state.week = emptyWindow(startedAt, weekEnd(startedAt));
+    const stored = this.state.week;
+    if (stored?.startedAt === startedAt) return stored;
+    if (stored && now >= stored.startedAt && now < stored.resetsAt) {
+      // The owner changed the reset day or hour mid-week: keep the count under the new boundaries.
+      Object.assign(stored, { startedAt, resetsAt: weekEnd(startedAt) });
+      return stored;
+    }
+    this.state.week = emptyWindow(startedAt, weekEnd(startedAt));
     return this.state.week;
   }
   add({ origin, input, output, estimated, costUsd }, settings) {
