@@ -39,6 +39,7 @@ export const SETTINGS_GROUPS = Object.freeze([
       ['window', 'Window', 'companion-settings'],
       ['models', 'Language model', 'models-panel'],
       ['api', 'API connections', 'inference-panel'],
+      ['tokens', 'Token usage', 'token-usage-panel'],
     ],
   },
   {
