@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld(
     removeHuggingFaceToken: () => ipcRenderer.invoke('capri:huggingface-token-remove'),
     voiceCatalog: () => ipcRenderer.invoke('capri:voice-catalog'),
     voiceApiStatus: () => ipcRenderer.invoke('capri:voice-api-status'),
+    tokenUsageStatus: () => ipcRenderer.invoke('capri:token-usage-status'),
+    saveTokenBudget: (value) => ipcRenderer.invoke('capri:token-budget-save', value),
     saveVoiceApi: (value) => ipcRenderer.invoke('capri:voice-api-save', value),
     testVoiceApi: () => ipcRenderer.invoke('capri:voice-api-test'),
     removeVoiceApi: () => ipcRenderer.invoke('capri:voice-api-remove'),

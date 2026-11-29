@@ -67,6 +67,8 @@ export const SETTINGS_CHANNELS = [
   'voice-catalog',
   'voice-api-status',
   'voice-api-save',
+  'token-usage-status',
+  'token-budget-save',
   'voice-api-test',
   'voice-api-remove',
   'voice-model-install',

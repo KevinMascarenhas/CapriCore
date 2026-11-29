@@ -214,6 +214,8 @@ import { ensureLanguageModelReady } from '../../packages/runtime/src/providers/m
 import { localRunnerOptions } from '../../packages/runtime/src/providers/runner-policy.mjs';
 import { conversationBudget } from './conversation-budget.mjs';
 import { Confirmations } from './main/confirmations.mjs';
+import { TokenBudget, readTokenPrices } from './token-budget/index.mjs';
+import { tokenCardDetail, tokenNoticeBody } from './renderer/token-format.mjs';
 import {
   COMPANION_DEFAULTS,
   monitorDisplayChange,
@@ -552,11 +554,40 @@ async function initializeDesktop() {
         bypassCustomProtocolHandlers: true,
       }),
   });
+  // Token usage is metered only for real API traffic, never in isolated verification runs.
+  const tokenBudget = verification
+    ? null
+    : new TokenBudget({
+        root,
+        prices: readTokenPrices(path.join(root, 'config/token-prices.json')),
+        confirm: (card, { signal } = {}) =>
+          confirmations.request({
+            title: 'Pedido grande',
+            detail: tokenCardDetail(card),
+            confirmLabel: 'Enviar',
+            signal,
+          }),
+        notify: (notice) => {
+          if (!Notification.isSupported()) return;
+          const notification = new Notification({
+            title: 'Sexta-Feira · Uso de tokens',
+            icon: applicationIcon,
+            body: tokenNoticeBody(notice),
+            silent: true,
+          });
+          notification.on('click', () =>
+            void settingsHost?.open('tokens')?.catch((error) => console.error(error.message)),
+          );
+          notification.show();
+        },
+        onChange: (snapshot) => emit({ type: 'token-usage.changed', snapshot }),
+      });
   const inferenceApi = new InferenceApi({
     root: verification ? verificationFolder : root,
     storage: credentialStorage(safeStorage),
     proxySession: () => session.fromPartition('capri-inference-proxy', { cache: false }),
     chatgpt,
+    budget: tokenBudget,
     ...(verification ? { config: apiSettings() } : {}),
   });
   rt.remote = inferenceApi.config;
@@ -7349,6 +7380,11 @@ async function initializeDesktop() {
       return value;
     };
     handle('capri:voice-api-status', voiceApiStatus);
+    handle('capri:token-usage-status', () => tokenBudget?.snapshot() ?? null);
+    handle('capri:token-budget-save', (value) => {
+      if (!tokenBudget) throw new Error('Token usage is unavailable in verification mode.');
+      return tokenBudget.save(value);
+    });
     handle('capri:voice-api-save', async (value) => {
       try {
         await externalTts.save(value, beforeVoiceApiChange);
