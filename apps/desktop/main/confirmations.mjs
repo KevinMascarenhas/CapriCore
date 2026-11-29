@@ -5,9 +5,27 @@ export class Confirmations {
   constructor({ emit, show, now = () => performance.now() }) {
     Object.assign(this, { emit, show, now });
     this.pending = null;
+    this.idleWaiters = new Set();
   }
   request(options) {
     return this.choose(options).then((choice) => choice === 'confirm');
+  }
+  /** Waits for any open card to close, then asks. Never cancelled just because another card is open. */
+  async requestWhenIdle({ signal, ...options } = {}) {
+    while (this.pending) {
+      if (signal?.aborted) return false;
+      await new Promise((resolve) => {
+        const wake = () => {
+          signal?.removeEventListener('abort', wake);
+          this.idleWaiters.delete(wake);
+          resolve();
+        };
+        this.idleWaiters.add(wake);
+        signal?.addEventListener('abort', wake, { once: true });
+      });
+    }
+    if (signal?.aborted) return false;
+    return this.request({ ...options, signal });
   }
   /** Multi-action dialogs return an explicit choice; binary approvals stay boolean. */
   choose({ signal, ...options }) {
@@ -54,6 +72,7 @@ export class Confirmations {
     pending.cleanup();
     this.emit({ type: 'confirmation.closed', id: pending.id });
     pending.resolve(value.choice);
+    for (const wake of [...this.idleWaiters]) wake();
     return true;
   }
   cancel() {

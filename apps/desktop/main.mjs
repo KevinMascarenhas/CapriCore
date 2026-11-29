@@ -561,7 +561,7 @@ async function initializeDesktop() {
         root,
         prices: readTokenPrices(path.join(root, 'config/token-prices.json')),
         confirm: (card, { signal } = {}) =>
-          confirmations.request({
+          confirmations.requestWhenIdle({
             title: 'Pedido grande',
             detail: tokenCardDetail(card),
             confirmLabel: 'Enviar',

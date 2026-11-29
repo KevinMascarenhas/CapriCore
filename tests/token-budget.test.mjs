@@ -200,3 +200,20 @@ test('invalid settings are rejected and valid ones persist', () => {
   const reopened = new TokenBudget({ root, prices, notify() {}, confirm: async () => true });
   assert.equal(reopened.settings().sessionTokens, 500000);
 });
+
+test('a failing confirmation is reported and the request is refused', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'capri-budget-'));
+  const errors = [];
+  const budget = new TokenBudget({
+    root,
+    prices,
+    notify() {},
+    onError: (error) => errors.push(error.message),
+    confirm: async () => {
+      throw new Error('card unavailable');
+    },
+  });
+  const result = await budget.gate({ input: TOTAL_60000, origin: 'chat', model: 'm' });
+  assert.equal(result.allowed, false);
+  assert.deepEqual(errors, ['card unavailable']);
+});

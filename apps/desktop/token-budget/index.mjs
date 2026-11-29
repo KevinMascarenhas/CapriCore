@@ -63,8 +63,16 @@ export function costUsd(prices, model, input, output) {
 const percent = (tokens, budget) => Math.round((tokens / budget) * 100);
 
 export class TokenBudget {
-  constructor({ root, prices, confirm, notify, onChange = () => {}, now = Date.now }) {
-    Object.assign(this, { prices, confirm, notify, onChange });
+  constructor({
+    root,
+    prices,
+    confirm,
+    notify,
+    onChange = () => {},
+    onError = (error) => console.error('Token budget confirmation failed:', error.message),
+    now = Date.now,
+  }) {
+    Object.assign(this, { prices, confirm, notify, onChange, onError });
     this.settingsFile = path.join(root, 'data/desktop/token-budget.json');
     this.ledger = new TokenLedger({ file: path.join(root, 'data/desktop/token-usage.json'), now });
     this.ledger.load();
@@ -136,7 +144,10 @@ export class TokenBudget {
       );
     });
     this.queue = turn.catch(() => false);
-    const allowed = await turn.catch(() => false);
+    const allowed = await turn.catch((error) => {
+      this.onError(error);
+      return false;
+    });
     return { estimate, allowed };
   }
   record({ origin, model, estimate, usage, outputChars = 0 }) {
