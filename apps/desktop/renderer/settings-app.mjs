@@ -1,4 +1,5 @@
 import { InferencePanel } from './inference-panel.mjs';
+import { TokenUsagePanel } from './token-usage-panel.mjs';
 import { ExternalTtsPanel } from './external-tts-panel.mjs';
 import { finishSettingsLoading, panelLoading } from './settings-loading.mjs';
 import { KnowledgePanel } from './knowledge-panel.mjs';
@@ -236,6 +237,11 @@ const models = new ModelsPanel(shared),
   updates = new UpdatesPanel({ ...shared, deferDrafts: true });
 const inference = new InferencePanel({ api, ui, onError: notice });
 const voiceApi = new ExternalTtsPanel({ api, ui });
+const tokenUsage = new TokenUsagePanel({ api, ui, onError: notice });
+$('settings-forms').append(tokenUsage.panel);
+raw.onEvent((event) => {
+  if (event.type === 'token-usage.changed' && !tokenUsage.panel.hidden) tokenUsage.show(event.snapshot);
+});
 const audioRouting = new AudioRoutingPanel({
   api: raw,
   ui,
@@ -1974,6 +1980,7 @@ async function navigate(id, focus = null, match = null) {
     if (id === 'models') await models.open(true);
     if (id !== 'api') inference.clear();
     if (id === 'api') await inference.open();
+    if (id === 'tokens') await tokenUsage.open();
     if (id === 'knowledge') await knowledge.open({ privateMemory: false });
     if (id === 'private-memory') await knowledge.privateMemory.open();
     if (id === 'workflows') await workflows.open();

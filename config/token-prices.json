@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "checkedAt": "2026-11-29",
+  "unit": "USD per million tokens, standard rate without batch or prompt caching",
+  "models": {
+    "claude-fable-5-2": { "input": 8, "output": 40 },
+    "claude-opus-5-5": { "input": 4, "output": 20 },
+    "claude-sonnet-5-5": { "input": 2, "output": 10 },
+    "claude-haiku-5-5": {
+      "input": 0.1,
+      "output": 0.5,
+      "longContext": { "aboveInputTokens": 100000, "input": 0.5, "output": 2.5 }
+    }
+  }
+}

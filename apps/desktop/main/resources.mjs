@@ -130,6 +130,8 @@ const rendererFiles = [
   'huggingface-panel.mjs',
   'voice-model-panel.mjs',
   'external-tts-panel.mjs',
+  'token-usage-panel.mjs',
+  'token-format.mjs',
   'external-tts-settings.mjs',
   'discord-panel.mjs',
   'inference-panel.mjs',

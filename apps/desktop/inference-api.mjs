@@ -10,6 +10,7 @@ import { CHATGPT_RESOURCE, ChatGPTPlanError } from './chatgpt-plan-auth.mjs';
 import { chatGPTCompletion } from './chatgpt-plan-completions.mjs';
 import { chatGPTFastEffort, chatGPTModelCapabilities } from './chatgpt-plan-models.mjs';
 import { writeJsonAtomic } from './storage.mjs';
+import { SseUsageTap, packetUsage } from './token-budget/usage.mjs';
 import { normalizeApiKey, validApiKey as validKey, apiKeyProblem } from './renderer/api-key.mjs';
 import {
   inferenceEndpoint,
@@ -32,6 +33,8 @@ const MAX_PROFILES = 20;
 const OPENROUTER_ORIGIN = 'https://openrouter.ai';
 const GROQ_ORIGIN = 'https://api.groq.com';
 const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
+// Providers documented to accept stream_options; others keep their exact request and are estimated.
+const USAGE_STREAM_ORIGINS = new Set([ANTHROPIC_ORIGIN, 'https://api.openai.com', OPENROUTER_ORIGIN]);
 const GROQ_REASONING_MODELS = new Set([
   'openai/gpt-oss-20b',
   'openai/gpt-oss-120b',
@@ -53,7 +56,11 @@ const API_FAILURE_CODES = new Set([
   'CAPRI_API_TIMEOUT',
   'CAPRI_API_CANCELLED',
   'CAPRI_API_REQUEST_FAILED',
+  'CAPRI_API_BUDGET_DECLINED',
 ]);
+export const BUDGET_DECLINED = 'Pedido cancelado pelo limite de tokens.';
+const budgetDeclined = () =>
+  Object.assign(new Error(BUDGET_DECLINED), { code: 'CAPRI_API_BUDGET_DECLINED' });
 const NETWORK_CODE =
   /^(?:UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_TLS_CERT_ALTNAME_INVALID|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE)$/u;
 function failureNetworkCode(error) {
@@ -218,11 +225,13 @@ const PROVIDER_ERRORS = {
   404: 'API provider returned HTTP 404. Check the base URL and the model ID for this provider.',
   413: API_REQUEST_TOO_LARGE,
   429: 'API provider returned HTTP 429. The provider rate limit was reached.',
+  budget: BUDGET_DECLINED,
 };
 export const providerRejectionMessage = (status) =>
   Object.hasOwn(PROVIDER_ERRORS, status) ? PROVIDER_ERRORS[status] : undefined;
 function publicApiError(error, failure) {
   if (error instanceof ChatGPTPlanError) return error.message;
+  if (error.code === 'CAPRI_API_BUDGET_DECLINED') return BUDGET_DECLINED;
   if (error.code === 'MODEL_IMAGES_UNSUPPORTED') return IMAGES_UNSUPPORTED;
   if (error.message === PROXYAPI_CONNECT_TIMEOUT) return PROXYAPI_CONNECT_TIMEOUT;
   for (const message of [
@@ -759,8 +768,9 @@ export class InferenceApi {
     fetchImpl = fetch,
     proxySession,
     chatgpt,
+    budget = null,
   }) {
-    Object.assign(this, { root, storage, config, fetchImpl, proxySession, chatgpt });
+    Object.assign(this, { root, storage, config, fetchImpl, proxySession, chatgpt, budget });
     this.file = path.join(root, 'data/secrets/inference-api.json');
     this.profilesFile = path.join(root, 'data/secrets/inference-api-profiles.json');
     this.settingsFile = path.join(root, 'data/desktop/inference-api.json');
@@ -1259,7 +1269,8 @@ export class InferenceApi {
       const controller = new AbortController();
       const startedAt = performance.now();
       let stage = 'request',
-        streaming = false;
+        streaming = false,
+        meter = null;
       const timedOut = () =>
         controller.abort(new DOMException('API request cancelled or timed out.', 'TimeoutError'));
       let timeout = setTimeout(timedOut, 180000);
@@ -1311,6 +1322,26 @@ export class InferenceApi {
               message.content.some((part) => part?.type === 'image_url')),
         );
         if (imageRequest && !this.config.vision) throw imagesUnsupported();
+        // Only paid API traffic is metered: loopback servers are free and ChatGPT plan usage
+        // is governed by the plan, not by the API budget.
+        if (
+          this.budget &&
+          this.config.authMode !== 'chatgpt' &&
+          !isLocalApiEndpoint(new URL(this.config.baseUrl))
+        ) {
+          // The owner's approval can take a while; the provider deadline starts after it.
+          clearTimeout(timeout);
+          const { estimate, allowed } = await this.budget.gate({
+            input,
+            origin: ollama ? 'auxiliary' : 'chat',
+            model: this.config.model,
+            signal: controller.signal,
+          });
+          if (!allowed) throw budgetDeclined();
+          controller.signal.throwIfAborted();
+          timeout = setTimeout(timedOut, selectedReasoning ? 300000 : 180000);
+          meter = { origin: ollama ? 'auxiliary' : 'chat', estimate, tap: new SseUsageTap() };
+        }
         const anthropicAuxiliary =
           ollama &&
           this.config.authMode !== 'chatgpt' &&
@@ -1394,11 +1425,25 @@ export class InferenceApi {
             role: 'system',
             content: 'Return JSON matching this output schema: ' + JSON.stringify(input.format),
           });
+        if (
+          meter &&
+          !ollama &&
+          payload.stream === true &&
+          USAGE_STREAM_ORIGINS.has(new URL(this.config.baseUrl).origin)
+        )
+          payload = {
+            ...payload,
+            stream_options: {
+              ...payload.stream_options,
+              include_usage: payload.stream_options?.include_usage ?? true,
+            },
+          };
         stage = 'upstream';
         const key = await this.key();
         let response;
         try {
           ({ response } = await this.upstream(payload, controller.signal, this.config, key));
+          if (meter) meter.sent = true;
         } catch (error) {
           const compact =
             !ollama &&
@@ -1409,6 +1454,7 @@ export class InferenceApi {
           if (!compact) throw error;
           controller.signal.throwIfAborted();
           ({ response } = await this.upstream(compact, controller.signal, this.config, key));
+          if (meter) meter.sent = true;
           this.lastFailure = null;
         }
         stage = streaming && !ollama ? 'stream' : 'response';
@@ -1419,6 +1465,7 @@ export class InferenceApi {
           const serialized = JSON.stringify(packet);
           const raw = key ? serialized.replaceAll(key, '[REDACTED]') : serialized;
           const result = JSON.parse(raw);
+          if (meter) meter.usage = packetUsage(result);
           if (ollama) {
             const message = result.choices?.[0]?.message;
             if (!message || message.tool_calls?.length)
@@ -1452,6 +1499,7 @@ export class InferenceApi {
           } else res.writeHead(200, { 'content-type': 'application/json' }).end(raw);
         } else {
           for await (const safe of completionStream(response, { key, signal: controller.signal })) {
+            meter?.tap.push(safe);
             if (!res.headersSent)
               res.writeHead(200, {
                 'content-type': 'text/event-stream',
@@ -1469,13 +1517,24 @@ export class InferenceApi {
       } catch (error) {
         // Never include provider response bodies, fetch causes or credentials.
         const unsupportedImages = error.code === 'MODEL_IMAGES_UNSUPPORTED';
-        const httpStatus =
-          Number.isInteger(error.providerStatus) &&
+        const declined = error.code === 'CAPRI_API_BUDGET_DECLINED';
+        if (
+          declined &&
+          req.url === '/v1/chat/completions' &&
+          streaming &&
+          this.lastChatRejection?.at === startedAt
+        )
+          this.lastChatRejection = { at: startedAt, status: 'budget' };
+        // 400 with x-should-retry keeps OpenAI-style clients from retrying or cooling down the key.
+        const httpStatus = declined
+          ? 400
+          : Number.isInteger(error.providerStatus) &&
           error.providerStatus >= 400 &&
           error.providerStatus < 500
             ? error.providerStatus
             : 502;
         if (
+          !declined &&
           req.url === '/v1/chat/completions' &&
           streaming &&
           this.lastChatRejection?.at === startedAt &&
@@ -1492,7 +1551,12 @@ export class InferenceApi {
         });
         const message = publicApiError(error, this.lastFailure);
         if (!res.headersSent)
-          res.writeHead(httpStatus, { 'content-type': 'application/json' }).end(
+          res
+            .writeHead(httpStatus, {
+              'content-type': 'application/json',
+              ...(declined ? { 'x-should-retry': 'false' } : {}),
+            })
+            .end(
             JSON.stringify({
               error: {
                 message,
@@ -1505,6 +1569,18 @@ export class InferenceApi {
       } finally {
         clearTimeout(timeout);
         this.controllers.delete(controller);
+        if (meter?.sent)
+          try {
+            this.budget.record({
+              origin: meter.origin,
+              model: this.config.model,
+              estimate: meter.estimate,
+              usage: meter.usage ?? meter.tap.result(),
+              outputChars: meter.tap.outputChars,
+            });
+          } catch {
+            // Usage accounting must never break a reply.
+          }
       }
     });
     await new Promise((resolve, reject) => {
