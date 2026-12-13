@@ -51,6 +51,7 @@ import { PANEL_SECTIONS } from './settings-registry.mjs';
 import { StopwatchHUD } from './stopwatch-hud.mjs';
 import { MemoryHUD } from './memory-hud.mjs';
 import { AnimationDirector, SpriteImages } from './animation-director.mjs';
+import { AvatarCore, CORE_ID, DEFAULT_COLOR } from './avatar-core.mjs';
 import { AvatarWave } from './avatar-wave.mjs';
 import { AvatarHeadpat } from './avatar-headpat.mjs';
 import { playAvatarObservation } from './avatar-observation.mjs';
@@ -234,6 +235,7 @@ const elements = Object.fromEntries(
     'reconnect',
     'sprite-region',
     'sprite',
+    'avatar-core',
     'avatar-expression',
     'handle',
     'announcement',
@@ -1759,9 +1761,36 @@ async function showAvatar(selection) {
     return;
   }
   const sprite = avatars.get(selection.id);
-  if (!sprite || !Number.isSafeInteger(selection.revision) || selection.revision < avatarRevision)
-    return;
+  if (!sprite && selection.id !== CORE_ID) return;
+  if (!Number.isSafeInteger(selection.revision) || selection.revision < avatarRevision) return;
   avatarRevision = selection.revision;
+
+  // Se estava no núcleo, desativa e volta para o sprite PNG.
+  if (coreActive) {
+    coreActive = false;
+    avatarCore.stop();
+    elements.sprite.hidden = false;
+    elements['avatar-core'].hidden = true;
+    elements['sprite-region'].removeAttribute('data-avatar');
+    elements['sprite-region'].removeAttribute('data-pose');
+    elements['sprite-region'].removeAttribute('data-expression');
+  }
+
+  // Núcleo holográfico da Sexta-Feira: desenhado por código, sem sprite PNG.
+  if (selection.id === CORE_ID) {
+    if (!(await api.avatarReady({ id: CORE_ID, revision: selection.revision }))) return;
+    if (selection.revision !== avatarRevision) return;
+    elements.sprite.hidden = true;
+    elements['sprite-region'].dataset.avatar = CORE_ID;
+    elements['sprite-region'].dataset.pose = 'core';
+    elements['sprite-region'].dataset.expression = 'core';
+    setAvatarExpression('Núcleo holográfico');
+    coreActive = true;
+    avatarCore.start();
+    if (presence.expanded) presence.burst();
+    return;
+  }
+
   try {
     if (frameImages) await frameImages.get(sprite.frameId);
     else await decodedImages.get(sprite.id);
@@ -1813,6 +1842,9 @@ const portraitWave = new AvatarWave(elements['sprite-region'], {
     signalFx?.invalidate();
   },
 });
+const avatarCore = new AvatarCore(elements['avatar-core']);
+let coreActive = false;
+let coreColor = DEFAULT_COLOR;
 const cameraPublisher = new CameraFramePublisher({
   image: () =>
     avatarDetachPhase === 'attached'
@@ -1833,6 +1865,25 @@ function animateCharacter(now, snapshot, reduced) {
     startupIntro.tick(now);
     return;
   }
+
+  // Núcleo holográfico da Sexta-Feira: desenhado por código, sem sprite PNG.
+  if (coreActive) {
+    const microphone = microphoneClient?.state;
+    const listening = Boolean(microphone?.enabled && microphone.status === 'listening');
+    const thinkingMode = document.body.dataset.thinking === 'true';
+    let coreMode = 'idle';
+    if (thinkingMode) coreMode = 'think';
+    else if (presence.speaking) coreMode = 'talk';
+    else if (listening) coreMode = 'listen';
+    avatarCore.update({ mode: coreMode, color: coreColor, level: voicePlayer.level });
+    avatarCore.draw(now);
+    elements.sprite.hidden = true;
+    elements['avatar-core'].hidden = false;
+    redrawAvatar();
+    signalFx?.invalidate();
+    return;
+  }
+
   const detached = avatarDetachPhase === 'detached';
   mouthShape = avatarVisemes.sample(
     now,
