@@ -73,7 +73,15 @@ export async function abrirServidor({ sexta, mouse, dados, baixar = fetch }) {
     for (const res of ouvintes) res.write(linha);
   };
 
-  for (const tipo of ['texto', 'agente', 'ferramenta', 'permissao', 'permissao-fim', 'aviso'])
+  for (const tipo of [
+    'texto',
+    'agente',
+    'ferramenta',
+    'permissao',
+    'permissao-fim',
+    'aviso',
+    'modelos',
+  ])
     sexta.on(tipo, (valor) => {
       // Uma confirmação na tela nunca pode ser respondida por gesto.
       if (tipo === 'permissao') mouse.soltar();

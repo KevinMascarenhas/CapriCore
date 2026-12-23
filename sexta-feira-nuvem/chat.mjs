@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { lerPerfis, Orquestrador } from './nucleo.mjs';
+import { escolherPerfil, Orquestrador } from './nucleo.mjs';
 import { RAIZ } from './opencode.mjs';
 
 const cor = (codigo) => (texto) =>
@@ -18,14 +18,15 @@ const limpo = (texto) => String(texto).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,
 
 const { values: opcoes } = parseArgs({
   options: {
-    perfil: { type: 'string', default: 'gratis' },
+    perfil: { type: 'string' },
     projeto: { type: 'string' },
   },
 });
-const perfis = lerPerfis();
-const perfil = perfis[opcoes.perfil];
-if (!perfil) {
-  console.error(`Perfil desconhecido. Use: ${Object.keys(perfis).join(', ')}.`);
+let perfil;
+try {
+  perfil = escolherPerfil(opcoes.perfil);
+} catch (erro) {
+  console.error(erro.message);
   process.exit(1);
 }
 const pasta = path.resolve(opcoes.projeto ?? path.join(RAIZ, 'trabalho'));
@@ -44,7 +45,7 @@ terminal.once('close', () => {
 });
 const sim = async (pergunta) => /^s(im)?$/i.test((await terminal.question(pergunta)).trim());
 
-console.log(ciano('Sexta-Feira') + fraco(` · perfil ${opcoes.perfil} · ${pasta}`));
+console.log(ciano('Sexta-Feira') + fraco(` · perfil ${perfil.nome} · ${pasta}`));
 if (!perfil.privado) {
   console.log(
     amarelo('Os modelos gratuitos podem registrar o que recebem.') +

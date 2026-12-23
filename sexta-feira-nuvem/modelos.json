@@ -1,27 +1,35 @@
 {
   "perfis": {
     "gratis": {
-      "descricao": "Modelos gratuitos do OpenCode. Não precisa de chave.",
+      "descricao": "Modelos gratuitos. Funciona sem chave, e uma chave do Gemini ou do OpenRouter soma outras cotas.",
       "privado": false,
       "agentes": {
         "sexta-feira": [
+          "google/gemini-3.5-flash-lite",
+          "google/gemini-3.1-flash-lite",
           "opencode/nemotron-3.5-super-vl-free",
-          "opencode/glm-5.3-flash-free",
-          "opencode/big-pickle"
+          "opencode/big-pickle",
+          "openrouter/nvidia/nemotron-3.5-super-vl:free"
         ],
         "pesquisador": [
           "opencode/nemotron-3.5-lightning-free",
-          "opencode/hy4-flash-free",
+          "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "google/gemini-3.1-flash-lite",
+          "google/gemini-3.5-flash-lite",
           "opencode/big-pickle"
         ],
         "programador": [
           "opencode/deepseek-v4.1-flash-free",
-          "opencode/glm-5.3-flash-free",
+          "openrouter/z-ai/glm-5.3:free",
+          "google/gemini-3.5-flash-lite",
+          "google/gemini-3.1-flash-lite",
           "opencode/big-pickle"
         ],
         "revisor": [
           "opencode/mimo-v2.6-flash-free",
-          "opencode/longcat-2.5-free",
+          "openrouter/google/gemma-4-31b-it:free",
+          "google/gemini-3.5-flash-lite",
+          "google/gemini-3.1-flash-lite",
           "opencode/big-pickle"
         ]
       }

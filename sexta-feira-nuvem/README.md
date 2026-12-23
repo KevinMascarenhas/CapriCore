@@ -53,8 +53,8 @@ Edite o `modelos.json`. Cada agente tem uma lista: vale o primeiro disponível, 
 Os gratuitos mudam com frequência. O perfil `claude` usa chave paga:
 
 ```powershell
-npm run entrar    # escolha Anthropic e cole a chave ali
-.\iniciar.cmd --perfil claude
+.\chave.cmd      # escolha Claude e cole a chave ali
+.\iniciar.cmd    # com a chave do Claude, ele já abre no perfil claude
 ```
 
 Crie a chave no Claude Console com um limite de gasto baixo. Ela fica em `.dados`, fora do Git, em texto simples: não copie essa pasta.

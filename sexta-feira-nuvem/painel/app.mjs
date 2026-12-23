@@ -404,16 +404,19 @@ let ultimoDesenho = -Infinity;
 
 let aoDelegar = () => {};
 const receber = {
-  inicio({ modelos, pasta, privado, maos: temMaos, pendentes }) {
-    conectada = true;
-    $('aviso-privado').hidden = privado;
-    $('pasta').textContent = pasta;
+  modelos({ modelos }) {
     $('equipe').replaceChildren(
       ...Object.entries(modelos).flatMap(([agente, modelo]) => [
         Object.assign(document.createElement('dt'), { textContent: agente }),
         Object.assign(document.createElement('dd'), { textContent: modelo }),
       ]),
     );
+  },
+  inicio({ modelos, pasta, privado, maos: temMaos, pendentes }) {
+    conectada = true;
+    $('aviso-privado').hidden = privado;
+    $('pasta').textContent = pasta;
+    receber.modelos({ modelos });
     $('maos').disabled = !temMaos;
     fila.splice(0, fila.length, ...pendentes);
     if (fila.length) mostrarConfirmacao();

@@ -25,5 +25,10 @@ if defined FALTA (
     exit /b 1
   )
 )
+if /i "%~1"=="chave" (
+  node entrar.mjs
+  pause
+  exit /b
+)
 node painel.mjs %*
 if errorlevel 1 pause

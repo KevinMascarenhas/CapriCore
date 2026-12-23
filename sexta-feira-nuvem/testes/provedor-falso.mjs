@@ -12,7 +12,17 @@ export async function provedorFalso(responder, { atraso = 0 } = {}) {
     pedidos.push(registro);
     const { texto, chamadas, nunca, status } = responder(pedido, pedidos);
     if (nunca) return; // Conexão aberta, sem resposta.
-    if (status) return res.writeHead(status).end('{"error":{"message":"defeito"}}');
+    if (status)
+      return res
+        .writeHead(status, {
+          'content-type': 'application/json',
+          ...(status === 429 && { 'retry-after': '40000' }),
+        })
+        .end(
+          JSON.stringify({
+            error: { message: status === 429 ? 'Usage limit reached' : 'defeito' },
+          }),
+        );
     await pausa(atraso);
     registro.fim = performance.now();
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -48,22 +58,30 @@ export async function provedorFalso(responder, { atraso = 0 } = {}) {
     fechar: () => new Promise((ok) => (servidor.closeAllConnections(), servidor.close(ok))),
     extra: {
       provider: {
-        falso: {
-          npm: '@ai-sdk/openai-compatible',
-          name: 'Falso',
-          options: { baseURL: `http://127.0.0.1:${servidor.address().port}/v1`, apiKey: 'teste' },
-          models: Object.fromEntries(
-            modelos.map((id) => [
-              id,
-              {
-                name: id,
-                tool_call: true,
-                limit: { context: 100000, output: 4000 },
-                cost: { input: 1, output: 10 },
+        ...Object.fromEntries(
+          ['falso', 'outro'].map((nome) => [
+            nome,
+            {
+              npm: '@ai-sdk/openai-compatible',
+              name: 'Falso',
+              options: {
+                baseURL: `http://127.0.0.1:${servidor.address().port}/v1`,
+                apiKey: 'teste',
               },
-            ]),
-          ),
-        },
+              models: Object.fromEntries(
+                modelos.map((id) => [
+                  id,
+                  {
+                    name: id,
+                    tool_call: true,
+                    limit: { context: 100000, output: 4000 },
+                    cost: { input: 1, output: 10 },
+                  },
+                ]),
+              ),
+            },
+          ]),
+        ),
       },
     },
     perfil: {

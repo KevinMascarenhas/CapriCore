@@ -17,6 +17,9 @@ async function montar(t, responder, opcoes) {
   mkdirSync(pasta);
   const falso = await provedorFalso(responder, opcoes);
   if (opcoes?.gerentes) falso.perfil.agentes['sexta-feira'] = opcoes.gerentes;
+  if (opcoes?.outros)
+    for (const lista of Object.values(falso.perfil.agentes).slice(1))
+      lista.push(lista[0].replace('falso/', 'outro/'));
   const sexta = new Orquestrador({
     limites: opcoes?.limites,
     perfil: falso.perfil,
@@ -214,4 +217,29 @@ test('nenhum complemento é instalado ao abrir', async (t) => {
   const { sexta } = await montar(t, () => ({ texto: 'ok' }));
   await sexta.pedir('Olá');
   assert.deepEqual(readdirSync(new URL('../config/node_modules', import.meta.url)), []);
+});
+
+test('sem cota, passa na hora para outro provedor e não insiste', async (t) => {
+  const { sexta, falso } = await montar(
+    t,
+    (pedido) => (pedido.model === 'pesquisa' ? { status: 429 } : { texto: 'Olá, Sr Stark.' }),
+    { gerentes: ['falso/pesquisa', 'falso/codigo', 'outro/gerente'], outros: 'outro' },
+  );
+  const inicio = performance.now();
+  const r = await sexta.pedir('Olá');
+  assert.equal(r.texto, 'Olá, Sr Stark.');
+  assert(performance.now() - inicio < 20000);
+  assert.equal(sexta.modelos['sexta-feira'], 'outro/gerente', 'pula a mesma cota');
+  assert(Object.values(sexta.modelos).every((id) => id.startsWith('outro/')));
+  assert.equal(falso.pedidos.length, 2);
+});
+
+test('sem cota e sem alternativa, explica o que fazer', async (t) => {
+  const { sexta } = await montar(t, () => ({ status: 429 }));
+  await assert.rejects(sexta.pedir('Olá'), /cota gratuita acabou.*chave\.cmd/);
+  await assert.rejects(
+    sexta.pedir('Olá'),
+    /cota gratuita acabou/,
+    'o segundo pedido avisa sem demora',
+  );
 });

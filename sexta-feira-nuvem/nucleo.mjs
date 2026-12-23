@@ -8,6 +8,7 @@
 //   permissao   { id, agente, acao, alvo, detalhe }    responder com responder(id, sim)
 //   permissao-fim { id }                               respondida ou cancelada
 //   aviso       { mensagem }
+//   modelos     { modelos }                            a equipe trocou de modelo
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -15,11 +16,25 @@ import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as pausa } from 'node:timers/promises';
-import { ambiente, executavel, RAIZ } from './opencode.mjs';
+import { ambiente, executavel, provedoresComChave, RAIZ } from './opencode.mjs';
 
 export function lerPerfis(arquivo = path.join(RAIZ, 'modelos.json')) {
   return JSON.parse(readFileSync(arquivo, 'utf8')).perfis;
 }
+
+/** Sem `nome`, usa o Claude se houver chave dele aqui, ou os gratuitos. */
+export function escolherPerfil(nome, dados) {
+  const perfis = lerPerfis();
+  const escolhido = nome ?? (provedoresComChave(dados).includes('anthropic') ? 'claude' : 'gratis');
+  if (!Object.hasOwn(perfis, escolhido))
+    throw new Error(`Perfil desconhecido. Use: ${Object.keys(perfis).join(', ')}.`);
+  return { nome: escolhido, ...perfis[escolhido] };
+}
+
+const provedorDe = (modelo) => modelo.split('/')[0];
+const FALTA_COTA =
+  'A cota gratuita acabou e não há outro modelo para usar. Ela costuma voltar no dia seguinte. ' +
+  'Para usar agora, feche esta janela e abra o chave.cmd.';
 
 /** Primeiro modelo disponível de cada agente. */
 export function escolherModelos(agentes, disponiveis) {
@@ -29,7 +44,7 @@ export function escolherModelos(agentes, disponiveis) {
     if (!modelo)
       throw new Error(
         `Nenhum modelo disponível para "${agente}" (${candidatos.join(', ')}). ` +
-          'Se for do Claude, rode "npm run entrar". Se for gratuito, atualize o modelos.json.',
+          'Se ele precisa de chave, abra o chave.cmd. Se for gratuito, atualize o modelos.json.',
       );
     escolhidos[agente] = modelo;
   }
@@ -60,11 +75,21 @@ export class Orquestrador extends EventEmitter {
 
   async iniciar() {
     const inicio = performance.now();
+    this.esgotados = new Set(); // Provedores sem cota até a próxima abertura.
+    // Palpite para subir uma vez só: quem tem chave, mais o OpenCode, que não precisa.
+    const provaveis = [
+      'opencode',
+      ...provedoresComChave(this.dados),
+      ...Object.keys(this.extra.provider ?? {}),
+    ];
     this.modelos = Object.fromEntries(
-      Object.entries(this.perfil.agentes).map(([agente, [primeiro]]) => [agente, primeiro]),
+      Object.entries(this.perfil.agentes).map(([agente, lista]) => [
+        agente,
+        lista.find((id) => provaveis.includes(provedorDe(id))) ?? lista[0],
+      ]),
     );
     await this.#subir();
-    const disponiveis = await this.#disponiveis();
+    const disponiveis = (this.disponiveis = await this.#disponiveis());
     const escolhidos = escolherModelos(this.perfil.agentes, disponiveis);
     this.reservas = this.perfil.agentes['sexta-feira'].filter((id) => disponiveis.has(id));
     if (JSON.stringify(escolhidos) !== JSON.stringify(this.modelos)) {
@@ -108,7 +133,10 @@ export class Orquestrador extends EventEmitter {
       let r;
       let reiniciou = false;
       for (;;) {
+        if (Object.values(this.modelos).some((id) => this.esgotados.has(provedorDe(id))))
+          await this.#trocarProvedor();
         r = await this.#tentar(corpo);
+        if (r.motivo === 'cota' && !this.cancelado) continue;
         if (this.cancelado || r.produziu || !(r.motivo || r.erro)) break;
         if (r.motivo === 'travado') {
           if (reiniciou)
@@ -149,6 +177,7 @@ export class Orquestrador extends EventEmitter {
     const controle = new AbortController();
     let vigia;
     const desistir = new Promise((ok) => {
+      this.semCota = () => ok({ motivo: 'cota' });
       const { travado, resposta } = this.limites;
       const inicio = performance.now();
       vigia = setInterval(() => {
@@ -166,7 +195,7 @@ export class Orquestrador extends EventEmitter {
       const resposta = await Promise.race([envio, desistir]);
       if (resposta.motivo) {
         controle.abort();
-        if (resposta.motivo === 'calado')
+        if (resposta.motivo !== 'travado')
           await this.#requisitar('POST', `/session/${this.principal}/abort`, {
             signal: AbortSignal.timeout(5000),
           }).catch(() => {});
@@ -187,6 +216,40 @@ export class Orquestrador extends EventEmitter {
     } finally {
       clearInterval(vigia);
     }
+  }
+
+  /** Reescolhe a equipe sem os provedores que ficaram sem cota. */
+  async #trocarProvedor() {
+    const restantes = new Set(
+      [...this.disponiveis].filter((id) => !this.esgotados.has(provedorDe(id))),
+    );
+    let modelos;
+    try {
+      modelos = escolherModelos(this.perfil.agentes, restantes);
+    } catch {
+      throw new Error(FALTA_COTA);
+    }
+    this.modelos = modelos;
+    this.reservas = this.perfil.agentes['sexta-feira'].filter((id) => restantes.has(id));
+    this.emit('aviso', {
+      mensagem: 'A cota gratuita acabou. Continuando com outro provedor, em uma conversa nova.',
+    });
+    this.emit('modelos', { modelos });
+    await this.reiniciar();
+  }
+
+  /** O OpenCode ficaria horas repetindo um pedido sem cota. */
+  #tratarEspera(p) {
+    const agente = this.sessoes.get(p.sessionID) ?? 'agente';
+    const { message, next } = p.status;
+    const longa = next - Date.now() > 60000;
+    if (!longa && !/usage (exceeded|limit)|quota|insufficient|credit/i.test(message))
+      return this.emit('aviso', { mensagem: `${agente}: ${message}. Tentando de novo.` });
+    this.esgotados.add(provedorDe(this.modelos[agente] ?? this.modelos['sexta-feira']));
+    if (p.sessionID === this.principal) return this.semCota?.();
+    // Um ajudante sem cota devolve erro à Sexta-Feira, que segue com o resto.
+    this.emit('aviso', { mensagem: `${agente}: a cota do modelo dele acabou.` });
+    void this.#requisitar('POST', `/session/${p.sessionID}/abort`).catch(() => {});
   }
 
   /** Sobe outro servidor. A conversa anterior se perde. */
@@ -379,10 +442,7 @@ export class Orquestrador extends EventEmitter {
       this.emit('permissao', pedido);
     } else if (type === 'permission.replied') this.#fimDaPermissao(p.requestID);
     else if (type === 'session.idle' && p.sessionID === this.principal) this.aoTerminar?.();
-    else if (type === 'session.status' && p.status?.type === 'retry')
-      this.emit('aviso', {
-        mensagem: `${this.sessoes.get(p.sessionID) ?? 'agente'}: ${p.status.message} Tentando de novo.`,
-      });
+    else if (type === 'session.status' && p.status?.type === 'retry') this.#tratarEspera(p);
   }
 
   #parte(parte) {

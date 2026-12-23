@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,4 +52,15 @@ export function ambiente(dados = path.join(RAIZ, '.dados')) {
     OPENCODE_DISABLE_CLAUDE_CODE: '1',
     OPENCODE_ENABLE_EXA: '1',
   };
+}
+
+/** Provedores com chave guardada aqui. Só os nomes: a chave não sai do arquivo. */
+export function provedoresComChave(dados = path.join(RAIZ, '.dados')) {
+  try {
+    return Object.keys(
+      JSON.parse(readFileSync(path.join(dados, 'data/opencode/auth.json'), 'utf8')),
+    );
+  } catch {
+    return [];
+  }
 }

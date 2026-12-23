@@ -4,13 +4,13 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { ControleDoMouse } from './mouse.mjs';
-import { lerPerfis, Orquestrador } from './nucleo.mjs';
+import { escolherPerfil, Orquestrador } from './nucleo.mjs';
 import { RAIZ } from './opencode.mjs';
 import { abrirServidor } from './servidor.mjs';
 
 const { values: opcoes } = parseArgs({
   options: {
-    perfil: { type: 'string', default: 'gratis' },
+    perfil: { type: 'string' },
     projeto: { type: 'string' },
     navegador: { type: 'string' },
   },
@@ -38,8 +38,12 @@ function sairCom(mensagem) {
   process.exit(1);
 }
 
-const perfil = lerPerfis()[opcoes.perfil];
-if (!perfil) sairCom(`Perfil desconhecido. Use: ${Object.keys(lerPerfis()).join(', ')}.`);
+let perfil;
+try {
+  perfil = escolherPerfil(opcoes.perfil);
+} catch (erro) {
+  sairCom(erro.message);
+}
 const pasta = path.resolve(opcoes.projeto ?? path.join(RAIZ, 'trabalho'));
 if (!opcoes.projeto) mkdirSync(pasta, { recursive: true });
 if (!existsSync(pasta) || !statSync(pasta).isDirectory()) sairCom(`A pasta não existe: ${pasta}`);
