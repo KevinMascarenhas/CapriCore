@@ -1,0 +1,40 @@
+{
+  "perfis": {
+    "gratis": {
+      "descricao": "Modelos gratuitos do OpenCode. Não precisa de chave.",
+      "privado": false,
+      "agentes": {
+        "sexta-feira": [
+          "opencode/nemotron-3.5-super-vl-free",
+          "opencode/glm-5.3-flash-free",
+          "opencode/big-pickle"
+        ],
+        "pesquisador": [
+          "opencode/nemotron-3.5-lightning-free",
+          "opencode/hy4-flash-free",
+          "opencode/big-pickle"
+        ],
+        "programador": [
+          "opencode/deepseek-v4.1-flash-free",
+          "opencode/glm-5.3-flash-free",
+          "opencode/big-pickle"
+        ],
+        "revisor": [
+          "opencode/mimo-v2.6-flash-free",
+          "opencode/longcat-2.5-free",
+          "opencode/big-pickle"
+        ]
+      }
+    },
+    "claude": {
+      "descricao": "Claude nos agentes que veem seu código, Nemotron só na pesquisa. Usa chave de API paga.",
+      "privado": true,
+      "agentes": {
+        "sexta-feira": ["anthropic/claude-haiku-5-5"],
+        "pesquisador": ["opencode/nemotron-3.5-lightning-free", "anthropic/claude-haiku-5-5"],
+        "programador": ["anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-5"],
+        "revisor": ["anthropic/claude-haiku-5-5"]
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+@echo off
+setlocal
+chcp 65001 >nul
+cd /d "%~dp0"
+where node >nul 2>nul
+if errorlevel 1 (
+  for /d %%D in ("%USERPROFILE%\CapriTools\node24\node-*") do set "PATH=%%D;%PATH%"
+)
+where node >nul 2>nul
+if errorlevel 1 (
+  echo Node.js 22 ou mais novo nao foi encontrado.
+  pause
+  exit /b 1
+)
+if not exist "node_modules\opencode-windows-x64" (
+  echo Primeira vez: sera baixado o OpenCode 1.19.6 do npm, uns 350 MB no total.
+  choice /c SN /m "Baixar agora"
+  if errorlevel 2 exit /b 0
+  call npm install --no-audit --no-fund
+  if errorlevel 1 (
+    pause
+    exit /b 1
+  )
+)
+node chat.mjs %*
+if errorlevel 1 pause

@@ -1,0 +1,19 @@
+{
+  "name": "sexta-feira-nuvem",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Protótipo: a Sexta-Feira orquestra agentes em modelos na nuvem, via OpenCode.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node chat.mjs",
+    "claude": "node chat.mjs --perfil claude",
+    "entrar": "node entrar.mjs",
+    "test": "node --test testes/*.test.mjs"
+  },
+  "optionalDependencies": {
+    "opencode-windows-x64": "1.19.6"
+  }
+}
