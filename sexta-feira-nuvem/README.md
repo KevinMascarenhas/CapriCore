@@ -35,12 +35,14 @@ O Edge é a primeira opção por ter vozes melhores em português. Se o reconhec
 | -------------------- | ------------------------------- |
 | Palma aberta por 1 s | Liga ou desliga o controle      |
 | Indicador            | Move o cursor na tela principal |
-| Pinça rápida         | Clica                           |
-| Pinça segurada       | Arrasta                         |
+| Sinal de OK rápido   | Clica                           |
+| Sinal de OK segurado | Arrasta                         |
 | Dois dedos por 0,7 s | Fala com a Sexta-Feira          |
-| Punho por 0,5 s      | Para tudo                       |
+| Punho por 0,8 s      | Para tudo                       |
 
 A imagem é analisada na própria janela, sem gravar nem enviar. O modelo de mãos (8 MB) vem do Google na primeira vez e é conferido por assinatura.
+
+No sinal de OK, polegar e indicador se tocam e os outros três dedos ficam abertos.
 
 Os cliques valem no Windows inteiro. Confirmações da Sexta-Feira não aceitam gestos nem voz, mas as de outros programas não têm essa trava.
 

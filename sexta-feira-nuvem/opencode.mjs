@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,19 @@ export function executavel() {
   throw new Error('O OpenCode não está instalado aqui. Rode "npm install" nesta pasta.');
 }
 
+/**
+ * Ao abrir, o OpenCode instala em cada pasta de configuração um pacote para quem escreve
+ * extensões. Aqui não há nenhuma, e no Windows essa instalação congelou o programa antes
+ * da primeira resposta. Com estes dois itens ele entende que já está instalado.
+ */
+function semComplementos(pasta) {
+  mkdirSync(path.join(pasta, 'node_modules'), { recursive: true });
+  writeFileSync(
+    path.join(pasta, 'package-lock.json'),
+    JSON.stringify({ packages: { '': { dependencies: { '@opencode-ai/plugin': '*' } } } }),
+  );
+}
+
 /** Dados próprios: não toca nas sessões, chaves e configurações do seu OpenCode. */
 export function ambiente(dados = path.join(RAIZ, '.dados')) {
   const pastas = Object.fromEntries(
@@ -27,6 +40,8 @@ export function ambiente(dados = path.join(RAIZ, '.dados')) {
     ]),
   );
   for (const pasta of Object.values(pastas)) mkdirSync(pasta, { recursive: true });
+  semComplementos(path.join(pastas.XDG_CONFIG_HOME, 'opencode'));
+  semComplementos(path.join(RAIZ, 'config'));
   const env = { ...process.env, ...pastas };
   for (const nome of Object.keys(env)) if (nome.startsWith('OPENCODE_CONFIG')) delete env[nome];
   return {

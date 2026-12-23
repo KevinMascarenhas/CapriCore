@@ -45,9 +45,11 @@ async function portaLivre() {
 }
 
 export class Orquestrador extends EventEmitter {
-  constructor({ perfil, pasta, extra = {}, dados } = {}) {
+  constructor({ perfil, pasta, extra = {}, dados, limites } = {}) {
     super();
     Object.assign(this, { perfil, pasta, extra, dados });
+    // Sem sinal do OpenCode, ele travou. Sem sinal do modelo, vale tentar outro.
+    this.limites = { travado: 30000, resposta: 45000, ...limites };
     this.sessoes = new Map(); // id da sessão -> agente
     this.mensagens = new Map(); // id da mensagem -> uso
     this.tarefas = new Map();
@@ -62,7 +64,9 @@ export class Orquestrador extends EventEmitter {
       Object.entries(this.perfil.agentes).map(([agente, [primeiro]]) => [agente, primeiro]),
     );
     await this.#subir();
-    const escolhidos = escolherModelos(this.perfil.agentes, await this.#disponiveis());
+    const disponiveis = await this.#disponiveis();
+    const escolhidos = escolherModelos(this.perfil.agentes, disponiveis);
+    this.reservas = this.perfil.agentes['sexta-feira'].filter((id) => disponiveis.has(id));
     if (JSON.stringify(escolhidos) !== JSON.stringify(this.modelos)) {
       // Um modelo preferido saiu do catálogo: sobe de novo com os reservas.
       this.modelos = escolhidos;
@@ -83,31 +87,50 @@ export class Orquestrador extends EventEmitter {
     this.sessoes.set(sessao.id, 'sexta-feira');
   }
 
-  /** Envia um pedido e espera a resposta final. `sistema` é uma instrução só para este pedido. */
+  /**
+   * Envia um pedido e espera a resposta final. `sistema` é uma instrução só para este
+   * pedido. Se o modelo da Sexta-Feira não der sinal, tenta os reservas.
+   */
   async pedir(texto, { sistema } = {}) {
     if (this.ocupado) throw new Error('Já existe um pedido em andamento.');
     const antes = new Set(this.mensagens.keys());
     const inicio = performance.now();
     this.ocupado = true;
+    this.cancelado = false;
     this.msPrimeira = null;
     this.inicioPedido = inicio;
-    const falaCompleta = new Promise((ok) => (this.aoTerminar = ok));
+    const corpo = {
+      agent: 'sexta-feira',
+      ...(sistema && { system: sistema }),
+      parts: [{ type: 'text', text: texto }],
+    };
     try {
-      const resposta = await this.#api('POST', `/session/${this.principal}/message`, {
-        agent: 'sexta-feira',
-        ...(sistema && { system: sistema }),
-        parts: [{ type: 'text', text: texto }],
-      });
-      this.#registrar(resposta.info);
-      // A resposta pode chegar antes dos últimos pedaços da fala.
-      await Promise.race([falaCompleta, pausa(2000, null, { ref: false })]);
-      const erro = resposta.info.error;
+      let r;
+      let reiniciou = false;
+      for (;;) {
+        r = await this.#tentar(corpo);
+        if (this.cancelado || r.produziu || !(r.motivo || r.erro)) break;
+        if (r.motivo === 'travado') {
+          if (reiniciou)
+            throw new Error('O OpenCode travou de novo. Feche a janela e abra outra vez.');
+          reiniciou = true;
+          this.emit('aviso', { mensagem: 'O OpenCode travou. Reiniciando e tentando de novo.' });
+          await this.reiniciar();
+          continue;
+        }
+        const reserva = this.reservas[this.reservas.indexOf(this.modelos['sexta-feira']) + 1];
+        if (!reserva) break;
+        this.emit('aviso', {
+          mensagem: `${this.modelos['sexta-feira']} ${r.motivo ? 'não respondeu' : 'falhou'}. Tentando ${reserva}.`,
+        });
+        this.modelos['sexta-feira'] = reserva;
+      }
       return {
-        texto: resposta.parts
-          .filter((parte) => parte.type === 'text')
-          .map((parte) => parte.text)
-          .join('\n'),
-        erro: erro ? (erro.data?.message ?? erro.name) : null,
+        texto: r.texto ?? '',
+        erro: this.cancelado
+          ? 'Pedido interrompido.'
+          : (r.erro ??
+            (r.motivo ? 'Nenhum modelo respondeu. Tente de novo em alguns minutos.' : null)),
         ms: performance.now() - inicio,
         msPrimeira: this.msPrimeira,
         uso: this.uso((id) => !antes.has(id)),
@@ -118,7 +141,65 @@ export class Orquestrador extends EventEmitter {
     }
   }
 
+  /** Uma tentativa com o modelo atual. `motivo` diz por que ela foi abandonada. */
+  async #tentar(corpo) {
+    const [provedor, ...modelo] = this.modelos['sexta-feira'].split('/');
+    this.recebeu = this.produziu = false;
+    const falaCompleta = new Promise((ok) => (this.aoTerminar = ok));
+    const controle = new AbortController();
+    let vigia;
+    const desistir = new Promise((ok) => {
+      const { travado, resposta } = this.limites;
+      const inicio = performance.now();
+      vigia = setInterval(() => {
+        const ms = performance.now() - inicio;
+        if (!this.recebeu && ms > travado) ok({ motivo: 'travado' });
+        else if (!this.produziu && ms > resposta) ok({ motivo: 'calado' });
+      }, 250);
+    });
+    const envio = this.#requisitar('POST', `/session/${this.principal}/message`, {
+      corpo: { ...corpo, model: { providerID: provedor, modelID: modelo.join('/') } },
+      signal: controle.signal,
+    }).then((resposta) => resposta.json());
+    envio.catch(() => {}); // Pode falhar depois de desistirmos.
+    try {
+      const resposta = await Promise.race([envio, desistir]);
+      if (resposta.motivo) {
+        controle.abort();
+        if (resposta.motivo === 'calado')
+          await this.#requisitar('POST', `/session/${this.principal}/abort`, {
+            signal: AbortSignal.timeout(5000),
+          }).catch(() => {});
+        return resposta;
+      }
+      this.#registrar(resposta.info);
+      // A resposta pode chegar antes dos últimos pedaços da fala.
+      await Promise.race([falaCompleta, pausa(2000, null, { ref: false })]);
+      const { error } = resposta.info;
+      return {
+        produziu: this.produziu,
+        erro: error ? (error.data?.message ?? error.name) : null,
+        texto: resposta.parts
+          .filter((parte) => parte.type === 'text')
+          .map((parte) => parte.text)
+          .join('\n'),
+      };
+    } finally {
+      clearInterval(vigia);
+    }
+  }
+
+  /** Sobe outro servidor. A conversa anterior se perde. */
+  async reiniciar() {
+    this.escuta?.abort();
+    await this.#derrubar();
+    await this.#subir();
+    await this.#ouvir();
+    await this.novaConversa();
+  }
+
   async interromper() {
+    this.cancelado = true;
     if (this.principal) await this.#api('POST', `/session/${this.principal}/abort`);
   }
 
@@ -251,8 +332,8 @@ export class Orquestrador extends EventEmitter {
   }
 
   async #ouvir() {
-    this.escuta = new AbortController();
-    const resposta = await this.#requisitar('GET', '/event', { signal: this.escuta.signal });
+    const escuta = (this.escuta = new AbortController());
+    const resposta = await this.#requisitar('GET', '/event', { signal: escuta.signal });
     void (async () => {
       const texto = new TextDecoder();
       let resto = '';
@@ -267,12 +348,18 @@ export class Orquestrador extends EventEmitter {
       }
       throw new Error('conexão encerrada');
     })().catch((erro) => {
-      if (!this.encerrando)
+      if (!this.encerrando && !escuta.signal.aborted)
         this.emit('aviso', { mensagem: `Perdi o contato com o OpenCode: ${erro.message}` });
     });
   }
 
   #receber({ type, properties: p }) {
+    if (p?.sessionID === this.principal || p?.info?.sessionID === this.principal) {
+      this.recebeu ||= type === 'message.updated' && p.info.role === 'assistant';
+      this.produziu ||=
+        type === 'message.part.delta' ||
+        (type === 'message.part.updated' && p.part.type === 'tool');
+    }
     if (type === 'message.updated') this.#registrar(p.info);
     else if (type === 'message.part.updated') this.#parte(p.part);
     else if (type === 'message.part.delta') {

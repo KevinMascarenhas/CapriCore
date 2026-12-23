@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -16,7 +16,9 @@ async function montar(t, responder, opcoes) {
   const { mkdirSync } = await import('node:fs');
   mkdirSync(pasta);
   const falso = await provedorFalso(responder, opcoes);
+  if (opcoes?.gerentes) falso.perfil.agentes['sexta-feira'] = opcoes.gerentes;
   const sexta = new Orquestrador({
+    limites: opcoes?.limites,
     perfil: falso.perfil,
     pasta,
     extra: falso.extra,
@@ -170,4 +172,46 @@ test('os perfis cobrem todos os agentes e avisam quando falta modelo', () => {
       'sexta-feira',
     ]);
   assert.throws(() => escolherModelos({ revisor: ['a/b'] }, new Set()), /revisor/);
+});
+
+test('modelo que falha ou se cala é trocado pelo reserva', async (t) => {
+  for (const defeito of ['cala', 'falha']) {
+    const { sexta, falso } = await montar(
+      t,
+      (pedido) => {
+        if (pedido.model === 'pesquisa')
+          return defeito === 'cala' ? { nunca: true } : { status: 400 };
+        return { texto: 'Olá, Sr Stark.' };
+      },
+      { limites: { resposta: 3000 }, gerentes: ['falso/pesquisa', 'falso/gerente'] },
+    );
+    const avisos = [];
+    sexta.on('aviso', (a) => avisos.push(a.mensagem));
+    const r = await sexta.pedir('Olá');
+    assert.equal(r.texto, 'Olá, Sr Stark.', defeito);
+    assert.equal(r.erro, null);
+    assert.match(avisos.join(), /pesquisa.*Tentando falso\/gerente/);
+    const vezes = falso.pedidos.length;
+    await sexta.pedir('De novo');
+    assert.equal(falso.pedidos.length, vezes + 1, 'continua no reserva que funcionou');
+  }
+});
+
+test(
+  'OpenCode congelado é reiniciado e o pedido é refeito',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { sexta } = await montar(t, () => ({ texto: 'Voltei.' }), { limites: { travado: 2000 } });
+    const congelado = sexta.processo;
+    congelado.kill('SIGSTOP');
+    const r = await sexta.pedir('Olá');
+    assert.equal(r.texto, 'Voltei.');
+    assert.notEqual(sexta.processo.pid, congelado.pid);
+  },
+);
+
+test('nenhum complemento é instalado ao abrir', async (t) => {
+  const { sexta } = await montar(t, () => ({ texto: 'ok' }));
+  await sexta.pedir('Olá');
+  assert.deepEqual(readdirSync(new URL('../config/node_modules', import.meta.url)), []);
 });

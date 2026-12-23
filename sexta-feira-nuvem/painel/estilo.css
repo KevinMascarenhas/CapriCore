@@ -81,6 +81,15 @@ main {
   position: absolute;
   inset: 0 0 auto;
 }
+#mouse {
+  margin: 0;
+  padding: 0 8px 6px;
+  font-size: 13px;
+  color: var(--fraco);
+}
+#camera.ligada #mouse {
+  color: var(--luz);
+}
 #gesto {
   margin: 0;
   padding: 6px 8px;

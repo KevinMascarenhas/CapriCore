@@ -4,16 +4,15 @@
 // Gestos:
 //   palma aberta por 1 s   liga ou desliga o controle
 //   indicador              move o cursor
-//   pinça rápida           clica
-//   pinça segurada         arrasta
+//   sinal de OK rápido     clica
+//   sinal de OK segurado   arrasta
 //   dois dedos (V) 0,7 s   ouvir
-//   punho por 0,5 s        para tudo
+//   punho por 0,8 s        para tudo
 
 const PULSO = 0,
   POLEGAR = 4,
   BASE_INDICADOR = 5,
-  INDICADOR = 8,
-  BASE_MEDIO = 9;
+  INDICADOR = 8;
 const DEDOS = [
   [6, 8],
   [10, 12],
@@ -21,7 +20,8 @@ const DEDOS = [
   [18, 20],
 ]; // [articulação, ponta]
 
-const TEMPO = { palma: 1000, punho: 500, dois: 700 };
+const ABERTO = 1.12;
+const TEMPO = { palma: 1000, punho: 800, dois: 700 };
 const SEGURAR_PINCA = 300;
 const MAO_PERDIDA = 300;
 const QUADROS_ESTAVEIS = 3;
@@ -31,22 +31,35 @@ const AREA = { x0: 0.2, x1: 0.8, y0: 0.15, y1: 0.7 };
 
 const limitar = (v) => Math.min(1, Math.max(0, v));
 
-/** `proporcao` é largura / altura da imagem. */
+/**
+ * `proporcao` é largura / altura da imagem. Os limites foram ajustados com cerca de
+ * 4.800 poses reais do conjunto público hand-gesture-recognition-mediapipe.
+ */
 export function classificar(pontos, proporcao = 4 / 3, pincaAntes = false) {
   const distancia = (a, b) =>
     Math.hypot((pontos[a].x - pontos[b].x) * proporcao, pontos[a].y - pontos[b].y);
-  const palma = distancia(PULSO, BASE_MEDIO);
+  // De lado, a palma fica estreita: vale a maior das duas medidas.
+  const palma = Math.max(distancia(PULSO, 9), distancia(BASE_INDICADOR, 17) * 1.1);
   if (!(palma > 0.04)) return 'nenhum'; // Mão longe demais para confiar.
+  // Quanto a ponta passa da articulação, vista do pulso: aberto > 1, dobrado < 1.
   const [indicador, medio, anelar, minimo] = DEDOS.map(
-    ([articulacao, ponta]) => distancia(PULSO, ponta) > distancia(PULSO, articulacao) * 1.12,
+    ([articulacao, ponta]) => distancia(PULSO, ponta) / (distancia(PULSO, articulacao) || 1),
   );
-  // No punho, polegar e indicador também se tocam; na pinça, a ponta fica longe do pulso.
+  const tresAbertos = Math.min(medio, anelar, minimo) > ABERTO;
+
+  // A pinça é o sinal de "OK": com os outros dedos fechados, ela se confunde com o punho.
   const juntos = distancia(POLEGAR, INDICADOR) / palma < (pincaAntes ? 0.42 : 0.28);
-  if (juntos && distancia(PULSO, INDICADOR) / palma > 1.15) return 'pinca';
-  if (indicador && medio && anelar && minimo) return 'palma';
-  if (indicador && medio && !anelar && !minimo) return 'dois';
-  if (indicador && !medio && !anelar && !minimo) return 'apontar';
-  if (!indicador && !medio && !anelar && !minimo) return 'punho';
+  if (juntos && tresAbertos) return 'pinca';
+  if (tresAbertos) return indicador > ABERTO ? 'palma' : 'nenhum';
+  if (indicador > ABERTO && medio > ABERTO && anelar < 1 && minimo < 1) return 'dois';
+
+  // Apontado para a tela, o indicador encurta na imagem, mas continua reto.
+  const comprimento = distancia(5, 6) + distancia(6, 7) + distancia(7, 8);
+  const reto = distancia(BASE_INDICADOR, INDICADOR) / (comprimento || 1);
+  const longeDoPolegar = distancia(POLEGAR, 7) / palma > 0.69;
+  if (medio < 1.05 && (reto > 0.94 || (reto > 0.8 && longeDoPolegar))) return 'apontar';
+  // O punho desliga tudo, então só vale quando não há dúvida.
+  if (reto < 0.8 && Math.max(indicador, medio, anelar, minimo) < 1) return 'punho';
   return 'nenhum';
 }
 
@@ -147,8 +160,9 @@ export class ControleDeMao {
     }
     const segurando = this.gesto === 'pinca' && t - this.pinca >= SEGURAR_PINCA;
     // Durante a pinça rápida o cursor fica parado, para o clique não escorregar.
-    // E para assim que o gesto começa a mudar, antes mesmo de ser confirmado.
-    if (visto === this.gesto && (visto === 'apontar' || segurando)) {
+    // Uma dúvida de um ou dois quadros não interrompe o movimento.
+    const apontando = this.gesto === 'apontar' && (visto === 'apontar' || visto === 'nenhum');
+    if (apontando || (visto === 'pinca' && segurando)) {
       // A base do indicador treme menos que a ponta e não se mexe na pinça.
       const { x, y } = pontos[BASE_INDICADOR];
       const posicao = {

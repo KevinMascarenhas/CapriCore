@@ -23,6 +23,8 @@ async function chamar(rota, corpo) {
   return resposta;
 }
 
+const diagnosticar = (valor) => void chamar('/diagnostico', valor).catch(() => {});
+
 // ---------- Conversa ----------
 
 let conectada = false;
@@ -77,6 +79,9 @@ async function pedir(texto, porVoz = false) {
     voz.dizer(`Vou acionar o ${agente}.`);
   };
   escrever('voce', texto);
+  // Modelos gratuitos demoram: ela avisa que ouviu, em vez de ficar muda.
+  const espera = setTimeout(() => voz.dizer('Um momento, Sr Stark.'), 3000);
+  cessarEspera = () => clearTimeout(espera);
   $('legenda').textContent = '';
   atualizar();
   try {
@@ -95,6 +100,7 @@ async function pedir(texto, porVoz = false) {
   } catch (erro) {
     escrever('erro', erro.message);
   } finally {
+    cessarEspera();
     voz.terminar();
     ocupada = false;
     atualizar();
@@ -111,7 +117,20 @@ function pararTudo() {
 
 // ---------- Voz ----------
 
+let cessarEspera = () => {};
 const voz = new Voz({
+  muda: (motivo) => {
+    const vozes = window.speechSynthesis?.getVoices() ?? [];
+    diagnosticar({
+      vozFalhou: motivo,
+      vozes: vozes.length,
+      portugues: vozes.filter((v) => /^pt/i.test(v.lang)).length,
+    });
+    escrever(
+      'erro',
+      `O navegador não conseguiu falar (${motivo}). Confira o volume dele no Windows ou abra com "--navegador chrome".`,
+    );
+  },
   mudou: () => atualizar(),
   frase: (texto) => ($('legenda').textContent = texto),
 });
@@ -207,7 +226,7 @@ const NOMES = {
   nenhum: 'Mão vista',
   palma: 'Palma: segure para ligar ou desligar',
   apontar: 'Movendo',
-  pinca: 'Pinça',
+  pinca: 'Sinal de OK: clicando',
   dois: 'Dois dedos: segure para falar',
   punho: 'Punho: segure para parar',
 };
@@ -229,6 +248,23 @@ async function enviarMouse(acoes) {
     enviando = false;
   }
 }
+async function mudarMouse(ligar) {
+  $('mouse').textContent = ligar ? 'Ligando o mouse…' : 'Mouse desligado';
+  try {
+    await chamar('/mouse', { ligar });
+    if (ligar && maos.controle.ligado)
+      $('mouse').textContent = 'Mouse ligado: aponte com o indicador';
+  } catch (erro) {
+    escrever('erro', erro.message);
+    desligarMaos();
+  }
+}
+let resumo = { quadros: 0, ms: 0, gestos: {} };
+setInterval(() => {
+  if (!resumo.quadros) return;
+  diagnosticar({ camera: { ...resumo, ms: Math.round(resumo.ms / resumo.quadros) } });
+  resumo = { quadros: 0, ms: 0, gestos: {} };
+}, 10000);
 const maos = new Maos({
   video: $('video'),
   pontos: $('pontos'),
@@ -239,16 +275,19 @@ const maos = new Maos({
       if (acao.tipo === 'ouvir') falar();
       else if (acao.tipo === 'parar') pararTudo();
       else if (acao.tipo === 'ligou' || acao.tipo === 'desligou')
-        void chamar('/mouse', { ligar: acao.tipo === 'ligou' }).catch((erro) => {
-          escrever('erro', erro.message);
-          desligarMaos();
-        });
+        void mudarMouse(acao.tipo === 'ligou');
       else doMouse.push(acao);
     }
     if (doMouse.length) void enviarMouse(doMouse);
   },
-  quadro({ gesto, controlando, progresso, encerrou }) {
+  quadro({ gesto, controlando, progresso, encerrou, ms, lado }) {
     if (encerrou) return desligarMaos();
+    resumo.quadros++;
+    resumo.ms += ms;
+    resumo.lado = lado;
+    resumo.gestos[gesto] = (resumo.gestos[gesto] ?? 0) + 1;
+    if (!controlando && $('mouse').textContent !== 'Mouse desligado')
+      $('mouse').textContent = 'Mouse desligado';
     $('camera').classList.toggle('ligada', controlando);
     const parado = gesto === 'apontar' && !controlando;
     const texto = parado ? 'Abra a palma por 1 s para ligar' : NOMES[gesto];
@@ -270,7 +309,7 @@ $('maos').onchange = async () => {
     [
       'Palma aberta por 1 segundo: liga ou desliga o controle',
       'Indicador: move o cursor na tela principal',
-      'Pinça rápida: clica. Pinça segurada: arrasta',
+      'Sinal de OK (polegar e indicador juntos, outros três dedos abertos): clica. Segurado: arrasta',
       'Dois dedos: fala com a Sexta-Feira',
       'Punho fechado: para tudo',
       'Os cliques valem no Windows inteiro: cuidado com botões de apagar, enviar ou comprar',
@@ -321,6 +360,7 @@ $('nova').onclick = async () => {
 $('responder-voz').onchange = () => {
   voz.calar();
   voz.ativa = $('responder-voz').checked;
+  voz.dizer('Voz ligada, Sr Stark.');
 };
 $('chamar').onchange = async () => {
   if ($('chamar').checked)
@@ -380,6 +420,7 @@ const receber = {
     atualizar();
   },
   texto({ delta }) {
+    cessarEspera();
     resposta ??= escrever('ela', '');
     const lista = $('mensagens');
     const noFim = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 60;
@@ -388,6 +429,7 @@ const receber = {
     voz.receber(delta);
   },
   agente({ agente, tarefa, estado, ms, erro }) {
+    cessarEspera();
     resposta = null; // O que ela disser depois vira outro parágrafo.
     if (estado === 'iniciou') {
       escrever('equipe', `→ ${agente}: ${tarefa}`);
@@ -399,6 +441,7 @@ const receber = {
     escrever('equipe', `${agente} · ${ferramenta} ${String(alvo).slice(0, 100)}`);
   },
   permissao(pedido) {
+    cessarEspera();
     fila.push(pedido);
     if (fila.length === 1) {
       ouvido.parar();
@@ -423,6 +466,15 @@ async function acompanhar() {
   }
 }
 window.speechSynthesis?.getVoices(); // O navegador carrega as vozes aos poucos.
+// O navegador só deixa falar depois do primeiro clique. Assim se sabe logo se a voz funciona.
+document.addEventListener(
+  'click',
+  () => {
+    if (conectada && !voz.falando && !ocupada && ouvido.modo === 'parado')
+      voz.dizer('Às suas ordens, Sr Stark.');
+  },
+  { once: true },
+);
 acompanhar()
   .catch(() => {})
   .finally(() => {

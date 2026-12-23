@@ -36,11 +36,19 @@ export async function abrirMouse() {
       reject(new Error('O controle do mouse não abriu. ' + erros.trim()));
     });
   });
+  let aoConferir = () => {};
+  let resto = '';
+  processo.stdout.on('data', (dados) => {
+    const linhas = (resto + dados).split('\n');
+    resto = linhas.pop();
+    for (const linha of linhas) if (linha.startsWith('pos ')) aoConferir(linha.trim());
+  });
   return {
     get vivo() {
       return processo.exitCode === null && processo.signalCode === null;
     },
     enviar: (linha) => processo.stdin.write(linha + '\n'),
+    conferido: (funcao) => (aoConferir = funcao),
     fechar: () => processo.stdin.end(), // O script solta o botão e termina.
   };
 }
@@ -50,8 +58,13 @@ export async function abrirMouse() {
  * nada passa desligado ou bloqueado, e o botão nunca fica preso.
  */
 export class ControleDoMouse {
-  constructor({ abrir = abrirMouse, bloqueado = () => false, espera = 1000 } = {}) {
-    Object.assign(this, { abrir, bloqueado, espera });
+  constructor({
+    abrir = abrirMouse,
+    bloqueado = () => false,
+    espera = 1000,
+    relatar = () => {},
+  } = {}) {
+    Object.assign(this, { abrir, bloqueado, espera, relatar });
     this.ligado = false;
     this.preso = false;
   }
@@ -60,6 +73,7 @@ export class ControleDoMouse {
     if (!this.mouse?.vivo) {
       this.abrindo ??= this.abrir().finally(() => (this.abrindo = null));
       this.mouse = await this.abrindo;
+      this.mouse.conferido?.((linha) => this.#conferir(linha));
     }
     this.ligado = true;
   }
@@ -86,6 +100,11 @@ export class ControleDoMouse {
       if (tipo === 'mover' && Number.isFinite(x) && Number.isFinite(y)) {
         const ponto = (v) => Math.round(Math.min(1, Math.max(0, v)) * 65535);
         this.mouse.enviar(`m ${ponto(x)} ${ponto(y)}`);
+        this.alvo = [ponto(x), ponto(y)];
+        if (this.mouse.conferido && Date.now() - (this.conferencia ?? 0) > 2000) {
+          this.conferencia = Date.now();
+          this.mouse.enviar('?');
+        }
       } else if (tipo === 'clicar') {
         this.mouse.enviar('d');
         this.mouse.enviar('u');
@@ -98,6 +117,13 @@ export class ControleDoMouse {
     clearTimeout(this.vigia);
     if (this.preso) this.vigia = setTimeout(() => this.soltar(), this.espera);
     return true;
+  }
+
+  /** O Windows pode ignorar o movimento, por exemplo sobre um programa de administrador. */
+  #conferir(linha) {
+    const [x, y] = linha.split(' ').slice(1).map(Number);
+    const andou = Math.abs(x - this.alvo[0]) < 2000 && Math.abs(y - this.alvo[1]) < 2000;
+    this.relatar({ andou, pedido: this.alvo, real: linha });
   }
 
   fechar() {

@@ -109,8 +109,8 @@ export function escolherVoz(vozes) {
 
 /** Fala frase por frase, enquanto a resposta ainda está chegando. */
 export class Voz {
-  constructor({ mudou, frase }) {
-    Object.assign(this, { mudou, frase, ativa: true, fila: 0 });
+  constructor({ mudou, frase, muda }) {
+    Object.assign(this, { mudou, frase, muda, ativa: true, fila: 0 });
     this.cortador = new CortadorDeFrases();
   }
 
@@ -133,20 +133,30 @@ export class Voz {
     fala.voice = escolherVoz(speechSynthesis.getVoices());
     fala.rate = 1.08;
     const lote = this.lote;
-    fala.onstart = () => lote === this.lote && this.frase(texto);
     let terminou = false;
-    fala.onend = fala.onerror = () => {
+    fala.onstart = () => {
+      if (lote !== this.lote) return;
+      clearTimeout(this.vigia);
+      this.funcionou = true;
+      this.frase(texto);
+    };
+    fala.onend = fala.onerror = (evento) => {
       if (terminou || lote !== this.lote) return;
       terminou = true;
+      clearTimeout(this.vigia);
+      if (evento?.type === 'error') this.muda(evento.error);
       this.fila--;
       if (!this.fila) this.mudou();
     };
     this.fila++;
     if (this.fila === 1) this.mudou();
+    // Sem som em 8 segundos, o navegador não está falando.
+    if (this.fila === 1) this.vigia = setTimeout(() => (this.calar(), this.muda('sem-som')), 8000);
     speechSynthesis.speak(fala);
   }
 
   calar() {
+    clearTimeout(this.vigia);
     this.lote = {}; // As falas antigas deixam de contar.
     this.cortador = new CortadorDeFrases();
     const falava = this.falando;

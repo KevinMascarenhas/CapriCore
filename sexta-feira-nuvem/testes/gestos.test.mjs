@@ -21,7 +21,7 @@ const PALMA = {},
   PUNHO = { dedos: [0, 0, 0, 0] },
   APONTAR = { dedos: [1, 0, 0, 0] };
 const DOIS = { dedos: [1, 1, 0, 0] },
-  PINCA = { dedos: [1, 0, 0, 0], pinca: true };
+  PINCA = { pinca: true };
 
 function sessao() {
   const controle = new ControleDeMao();
@@ -90,7 +90,7 @@ test('punho para tudo e solta o botão preso', () => {
   s.fazer(APONTAR, 300);
   s.fazer(PINCA, 700);
   assert(s.controle.arrastando);
-  assert.deepEqual(tipos(s.fazer(PUNHO, 700)), ['soltar', 'parar']);
+  assert.deepEqual(tipos(s.fazer(PUNHO, 1000)), ['soltar', 'parar']);
   assert.equal(s.controle.ligado, false);
   assert.deepEqual(s.fazer(APONTAR, 500), []);
 });
@@ -121,4 +121,21 @@ test('o cursor é espelhado, alcança as bordas e não treme', () => {
     f.filtrar(0.5 + (i % 2 ? 0.006 : -0.006), i * 60),
   ).slice(20);
   assert(Math.max(...saida) - Math.min(...saida) < 0.006, 'reduz a tremida pela metade ou mais');
+});
+
+test('indicador apontado para a tela, curto na imagem, não vira punho nem desliga', () => {
+  const pontos = mao(APONTAR);
+  const base = pontos[5];
+  for (const i of [6, 7, 8])
+    pontos[i] = {
+      x: base.x + (pontos[i].x - base.x) * 0.25,
+      y: base.y + (pontos[i].y - base.y) * 0.25,
+    };
+  assert.equal(classificar(pontos), 'apontar');
+});
+
+test('punho com o polegar encostado no indicador não vira clique', () => {
+  const pontos = mao(PUNHO);
+  pontos[4] = { ...pontos[8] };
+  assert.equal(classificar(pontos), 'punho');
 });

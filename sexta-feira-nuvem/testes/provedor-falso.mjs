@@ -10,7 +10,9 @@ export async function provedorFalso(responder, { atraso = 0 } = {}) {
     const pedido = JSON.parse(corpo);
     const registro = { modelo: pedido.model, pedido, inicio: performance.now() };
     pedidos.push(registro);
-    const { texto, chamadas } = responder(pedido, pedidos);
+    const { texto, chamadas, nunca, status } = responder(pedido, pedidos);
+    if (nunca) return; // Conexão aberta, sem resposta.
+    if (status) return res.writeHead(status).end('{"error":{"message":"defeito"}}');
     await pausa(atraso);
     registro.fim = performance.now();
     res.writeHead(200, { 'content-type': 'text/event-stream' });

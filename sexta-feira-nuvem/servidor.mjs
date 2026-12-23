@@ -1,7 +1,7 @@
 // Servidor do painel. Atende só este computador e só quem tem a senha da sessão:
 // qualquer site aberto no navegador poderia tentar chamá-lo.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { appendFileSync, createReadStream, mkdirSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -80,6 +80,33 @@ export async function abrirServidor({ sexta, mouse, dados, baixar = fetch }) {
       enviar(tipo, valor);
     });
 
+  // Diagnóstico sem conteúdo: só tempos, estados e erros. Fica em .dados/diagnostico.log.
+  const anotar = (tipo, valor = {}) => {
+    try {
+      mkdirSync(dados, { recursive: true });
+      appendFileSync(
+        path.join(dados, 'diagnostico.log'),
+        JSON.stringify({ hora: new Date().toISOString(), tipo, ...valor }) + '\n',
+      );
+    } catch {
+      /* O diagnóstico é opcional. */
+    }
+  };
+  anotar('abriu', { ms: Math.round(sexta.msInicio ?? 0), modelos: sexta.modelos });
+  sexta.on('aviso', ({ mensagem }) => anotar('aviso', { mensagem }));
+  sexta.on('agente', ({ agente, estado, ms }) => anotar('agente', { agente, estado, ms }));
+  let avisouMouse = false;
+  mouse.relatar = (relato) => {
+    anotar('mouse', relato);
+    if (relato.andou) avisouMouse = false;
+    else if (!avisouMouse) {
+      avisouMouse = true;
+      enviar('aviso', {
+        mensagem: 'O Windows não moveu o cursor. Há um programa de administrador na frente?',
+      });
+    }
+  };
+
   let modelo;
   async function modeloDaMao() {
     const destino = path.join(dados, 'hand_landmarker.task');
@@ -105,7 +132,15 @@ export async function abrirServidor({ sexta, mouse, dados, baixar = fetch }) {
         throw Object.assign(new Error('Pedido vazio ou longo demais.'), { status: 400 });
       if (sexta.ocupado)
         throw Object.assign(new Error('Já existe um pedido em andamento.'), { status: 409 });
-      return sexta.pedir(texto.trim(), voz === true ? { sistema: POR_VOZ } : {});
+      anotar('pedido', { voz: voz === true });
+      const r = await sexta.pedir(texto.trim(), voz === true ? { sistema: POR_VOZ } : {});
+      anotar('resposta', {
+        ms: r.ms,
+        msPrimeira: r.msPrimeira,
+        erro: r.erro,
+        modelo: sexta.modelos['sexta-feira'],
+      });
+      return r;
     },
     async 'POST /parar'() {
       mouse.desligar();
@@ -120,10 +155,19 @@ export async function abrirServidor({ sexta, mouse, dados, baixar = fetch }) {
       await sexta.responder(String(id), permitir === true);
     },
     async 'POST /mouse'({ ligar, acoes }) {
-      if (ligar === true) await mouse.ligar();
+      if (ligar === true) {
+        const inicio = performance.now();
+        await mouse.ligar();
+        anotar('mouse-ligado', { ms: Math.round(performance.now() - inicio) });
+      }
       if (ligar === false) mouse.desligar();
       return { aceito: Array.isArray(acoes) ? mouse.executar(acoes.slice(0, 20)) : true };
     },
+  };
+
+  rotas['POST /diagnostico'] = async (valor) => {
+    const texto = JSON.stringify(valor);
+    if (texto.length < 4000) anotar('painel', { valor });
   };
 
   const servidor = http.createServer(async (req, res) => {
@@ -189,6 +233,7 @@ export async function abrirServidor({ sexta, mouse, dados, baixar = fetch }) {
       if (!rota) return responder(404);
       responder(200, await rota(await corpoJson(req)));
     } catch (erro) {
+      if (!erro.status) anotar('erro', { rota: req.url, mensagem: erro.message });
       if (res.headersSent) res.destroy();
       else responder(erro.status ?? 500, { erro: erro.message });
     }

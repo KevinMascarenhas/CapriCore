@@ -55,7 +55,8 @@ export class Maos {
           runningMode: 'VIDEO',
           numHands: 1,
         });
-      this.detector = await criar('GPU').catch(() => criar('CPU'));
+      this.lado = 'GPU';
+      this.detector = await criar('GPU').catch(() => ((this.lado = 'CPU'), criar('CPU')));
     }
     if (cancelado()) return false;
     const camera = await navigator.mediaDevices.getUserMedia({
@@ -102,6 +103,7 @@ export class Maos {
         controlando: this.controle.ligado,
         progresso: this.controle.progresso(inicio),
         ms: performance.now() - inicio,
+        lado: this.lado,
       });
     }
     this.proximo = setTimeout(
