@@ -12,8 +12,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist "node_modules\opencode-windows-x64" (
-  echo Primeira vez: sera baixado o OpenCode 1.19.6 do npm, uns 350 MB no total.
+set "FALTA="
+if not exist "node_modules\opencode-windows-x64" set "FALTA=1"
+if not exist "node_modules\@mediapipe\tasks-vision" set "FALTA=1"
+if defined FALTA (
+  echo Primeira vez: serao baixados o OpenCode e a biblioteca de maos, uns 420 MB no total.
   choice /c SN /m "Baixar agora"
   if errorlevel 2 exit /b 0
   call npm install --no-audit --no-fund
@@ -22,5 +25,5 @@ if not exist "node_modules\opencode-windows-x64" (
     exit /b 1
   )
 )
-node chat.mjs %*
+node painel.mjs %*
 if errorlevel 1 pause

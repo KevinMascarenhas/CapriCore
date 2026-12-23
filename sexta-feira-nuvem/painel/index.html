@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sexta-Feira</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/estilo.css" />
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <section class="palco" aria-label="Sexta-Feira">
+        <canvas id="nucleo"></canvas>
+        <p id="estado" role="status">Conectando…</p>
+        <p id="legenda" aria-live="off"></p>
+        <div id="camera" hidden>
+          <video id="video" muted playsinline></video>
+          <canvas id="pontos"></canvas>
+          <p id="gesto">Mostre a mão</p>
+          <progress id="progresso" max="1" value="0" aria-label="Tempo do gesto"></progress>
+        </div>
+      </section>
+
+      <section class="conversa" aria-label="Conversa">
+        <header>
+          <p id="aviso-privado" hidden>
+            Modelos gratuitos podem registrar o que recebem. Nada de senhas, dados pessoais ou
+            código do estágio.
+          </p>
+          <details>
+            <summary>Equipe e pasta</summary>
+            <p id="pasta"></p>
+            <dl id="equipe"></dl>
+          </details>
+        </header>
+        <ol id="mensagens" aria-live="polite"></ol>
+        <form id="pedido">
+          <label for="texto" class="oculto">Pedido</label>
+          <textarea id="texto" rows="2" placeholder="Escreva ou fale com a Sexta-Feira"></textarea>
+          <button type="submit" id="enviar">Enviar</button>
+        </form>
+      </section>
+    </main>
+
+    <footer>
+      <button type="button" id="falar" class="principal">Falar <kbd>Ctrl+Espaço</kbd></button>
+      <button type="button" id="parar">Parar <kbd>Esc</kbd></button>
+      <button type="button" id="nova">Conversa nova</button>
+      <label><input type="checkbox" id="responder-voz" checked /> Responder falando</label>
+      <label><input type="checkbox" id="chamar" /> Chamar pelo nome</label>
+      <label><input type="checkbox" id="maos" /> Controlar com a mão</label>
+    </footer>
+
+    <dialog id="confirmar" aria-labelledby="confirmar-titulo">
+      <h2 id="confirmar-titulo"></h2>
+      <p id="confirmar-alvo"></p>
+      <pre id="confirmar-detalhe" tabindex="0"></pre>
+      <p class="nota">Responda com o mouse ou o teclado. Voz e gestos não confirmam.</p>
+      <div class="acoes">
+        <button type="button" id="recusar" autofocus>Recusar</button>
+        <button type="button" id="permitir" class="principal">Permitir uma vez</button>
+      </div>
+    </dialog>
+
+    <dialog id="explicar" aria-labelledby="explicar-titulo">
+      <h2 id="explicar-titulo"></h2>
+      <p id="explicar-texto"></p>
+      <ul id="explicar-lista"></ul>
+      <div class="acoes">
+        <button type="button" id="explicar-nao">Agora não</button>
+        <button type="button" id="explicar-sim" class="principal">Ligar</button>
+      </div>
+    </dialog>
+  </body>
+</html>

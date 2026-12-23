@@ -6,6 +6,7 @@
 //   agente      { id, agente, tarefa, estado, ms }     iniciou | concluiu | falhou
 //   ferramenta  { agente, ferramenta, alvo }           o que cada agente está usando
 //   permissao   { id, agente, acao, alvo, detalhe }    responder com responder(id, sim)
+//   permissao-fim { id }                               respondida ou cancelada
 //   aviso       { mensagem }
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -52,6 +53,7 @@ export class Orquestrador extends EventEmitter {
     this.tarefas = new Map();
     this.vistas = new Set();
     this.textos = new Set();
+    this.pendentes = new Map(); // confirmações esperando o usuário
   }
 
   async iniciar() {
@@ -81,8 +83,8 @@ export class Orquestrador extends EventEmitter {
     this.sessoes.set(sessao.id, 'sexta-feira');
   }
 
-  /** Envia um pedido e espera a resposta final. */
-  async pedir(texto) {
+  /** Envia um pedido e espera a resposta final. `sistema` é uma instrução só para este pedido. */
+  async pedir(texto, { sistema } = {}) {
     if (this.ocupado) throw new Error('Já existe um pedido em andamento.');
     const antes = new Set(this.mensagens.keys());
     const inicio = performance.now();
@@ -93,6 +95,7 @@ export class Orquestrador extends EventEmitter {
     try {
       const resposta = await this.#api('POST', `/session/${this.principal}/message`, {
         agent: 'sexta-feira',
+        ...(sistema && { system: sistema }),
         parts: [{ type: 'text', text: texto }],
       });
       this.#registrar(resposta.info);
@@ -111,6 +114,7 @@ export class Orquestrador extends EventEmitter {
       };
     } finally {
       this.ocupado = false;
+      for (const id of this.pendentes.keys()) this.#fimDaPermissao(id);
     }
   }
 
@@ -119,7 +123,13 @@ export class Orquestrador extends EventEmitter {
   }
 
   async responder(id, permitir) {
+    if (!this.pendentes.has(id)) throw new Error('Essa confirmação já não vale.');
     await this.#api('POST', `/permission/${id}/reply`, { reply: permitir ? 'once' : 'reject' });
+    this.#fimDaPermissao(id);
+  }
+
+  #fimDaPermissao(id) {
+    if (this.pendentes.delete(id)) this.emit('permissao-fim', { id });
   }
 
   /** Pedidos, tokens e custo (US$) por agente. */
@@ -270,14 +280,17 @@ export class Orquestrador extends EventEmitter {
         return;
       this.msPrimeira ??= performance.now() - this.inicioPedido;
       this.emit('texto', { delta: p.delta });
-    } else if (type === 'permission.asked')
-      this.emit('permissao', {
+    } else if (type === 'permission.asked') {
+      const pedido = {
         id: p.id,
         agente: this.sessoes.get(p.sessionID) ?? 'agente',
         acao: p.permission,
         alvo: p.patterns.join(', '),
         detalhe: p.metadata?.diff ?? p.metadata?.command ?? '',
-      });
+      };
+      this.pendentes.set(p.id, pedido);
+      this.emit('permissao', pedido);
+    } else if (type === 'permission.replied') this.#fimDaPermissao(p.requestID);
     else if (type === 'session.idle' && p.sessionID === this.principal) this.aoTerminar?.();
     else if (type === 'session.status' && p.status?.type === 'retry')
       this.emit('aviso', {

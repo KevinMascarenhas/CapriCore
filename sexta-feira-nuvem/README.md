@@ -11,7 +11,7 @@ A Sexta-Feira conversa, divide o pedido e delega a agentes que usam modelos dife
 
 ## Usar
 
-Dê dois cliques em `iniciar.cmd`. Na primeira vez, ele pede para baixar o OpenCode (uns 350 MB em disco no total, contando os complementos que ele instala sozinho em `config` e `.dados`).
+Dê dois cliques em `iniciar.cmd`. Na primeira vez, ele pede para baixar o que falta (uns 420 MB em disco no total). Fechar a janela da Sexta-Feira encerra tudo.
 
 Os agentes trabalham na pasta `trabalho`. Para usar outra:
 
@@ -19,7 +19,30 @@ Os agentes trabalham na pasta `trabalho`. Para usar outra:
 .\iniciar.cmd --projeto C:\caminho\do\projeto
 ```
 
-Comandos no chat: `/uso`, `/novo`, `/sair`. `Ctrl+C` interrompe um pedido.
+Para conversar só por texto no terminal: `npm run chat`.
+
+## Voz
+
+`Ctrl+Espaço` ou o botão **Falar** ouve um pedido. Falar de novo interrompe a resposta dela, e `Esc` para tudo.
+
+Nenhum modelo de voz roda aqui. O áudio do pedido, e o texto falado por vozes on-line, vão para o serviço do navegador (Microsoft no Edge, Google no Chrome). **Chamar pelo nome** deixa o microfone aberto o tempo todo e vem desligado.
+
+O Edge é a primeira opção por ter vozes melhores em português. Se o reconhecimento dele falhar: `.\iniciar.cmd --navegador chrome`.
+
+## Mãos
+
+| Gesto                | Ação                            |
+| -------------------- | ------------------------------- |
+| Palma aberta por 1 s | Liga ou desliga o controle      |
+| Indicador            | Move o cursor na tela principal |
+| Pinça rápida         | Clica                           |
+| Pinça segurada       | Arrasta                         |
+| Dois dedos por 0,7 s | Fala com a Sexta-Feira          |
+| Punho por 0,5 s      | Para tudo                       |
+
+A imagem é analisada na própria janela, sem gravar nem enviar. O modelo de mãos (8 MB) vem do Google na primeira vez e é conferido por assinatura.
+
+Os cliques valem no Windows inteiro. Confirmações da Sexta-Feira não aceitam gestos nem voz, mas as de outros programas não têm essa trava.
 
 ## Trocar de modelo
 
@@ -44,5 +67,7 @@ Crie a chave no Claude Console com um limite de gasto baixo. Ela fica em `.dados
 
 - `config/agent/*.md`: instruções e permissões de cada agente
 - `nucleo.mjs`: a orquestração, sem interface. É a parte que a Capri vai reutilizar
+- `painel.mjs`, `servidor.mjs`, `painel/`: a janela com voz e mãos
+- `mouse.mjs`, `mouse.ps1`: move o mouse do Windows, com as travas
 - `chat.mjs`: o chat de terminal
 - `testes/`: `npm test`, com modelos simulados, sem internet nem custo

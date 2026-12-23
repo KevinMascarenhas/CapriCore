@@ -8,10 +8,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node chat.mjs",
-    "claude": "node chat.mjs --perfil claude",
+    "start": "node painel.mjs",
+    "chat": "node chat.mjs",
+    "claude": "node painel.mjs --perfil claude",
     "entrar": "node entrar.mjs",
     "test": "node --test testes/*.test.mjs"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.5.0"
   },
   "optionalDependencies": {
     "opencode-windows-x64": "1.19.6"
