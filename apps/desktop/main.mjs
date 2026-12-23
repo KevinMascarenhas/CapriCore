@@ -1840,6 +1840,10 @@ async function initializeDesktop() {
         }
       }
     }
+    // The local model answers one request at a time. Sending now would spend this
+    // reply's first-text deadline queued behind the warmup.
+    if (backendState.phase === 'ready' && backendPromise) await backendPromise.catch(() => {});
+    if (shuttingDown) throw new SubmissionError('shutting_down', 'Capri is shutting down');
     if (backendState.phase !== 'ready')
       throw new SubmissionError('backend_unavailable', 'The local core is not ready yet.');
     if (currentChatTask || chat.active)
@@ -1875,7 +1879,7 @@ async function initializeDesktop() {
       shuttingDown ||
       sessionLocked ||
       maintenance ||
-      backendState.phase !== 'ready' ||
+      !backendIdle() ||
       sleepService.phase !== 'awake' ||
       chatgpt.signingIn ||
       voiceTraining.busy() ||
@@ -2569,10 +2573,7 @@ async function initializeDesktop() {
       speaking: playbackBusy,
       userSpeech: Date.now() < lastSpeechUntil,
       offline:
-        !screenVisionAvailable ||
-        backendState.phase !== 'ready' ||
-        shuttingDown ||
-        Boolean(chatgpt.signingIn),
+        !screenVisionAvailable || !backendIdle() || shuttingDown || Boolean(chatgpt.signingIn),
       hidden: !companionPresent(),
     }),
     onChange: (value) => {
@@ -2762,7 +2763,7 @@ async function initializeDesktop() {
       preview = screenPreviews.get(value.previewId);
     if (!preview || Date.now() - preview.source.capturedAt > 60000)
       throw new Error('Take a new snapshot first');
-    if (shuttingDown || backendState.phase !== 'ready' || currentChatTask || chat.active)
+    if (shuttingDown || !backendIdle() || currentChatTask || chat.active)
       throw new Error('The conversation is busy');
     const png = snapshotBytes(value.png),
       decoded = nativeImage.createFromBuffer(png);
@@ -2949,7 +2950,7 @@ async function initializeDesktop() {
       userSpeech: Date.now() < lastSpeechUntil,
       offline:
         !skillEnabled('capri.initiative') ||
-        backendState.phase !== 'ready' ||
+        !backendIdle() ||
         sessionLocked ||
         Boolean(chatgpt.signingIn) ||
         shuttingDown,
@@ -3108,7 +3109,7 @@ async function initializeDesktop() {
       signal.throwIfAborted();
     },
     allowed: ({ awakened = false } = {}) =>
-      backendState.phase === 'ready' && !avatarSleeping() && avatarReactionAvailable(awakened),
+      backendIdle() && !avatarSleeping() && avatarReactionAvailable(awakened),
     mood: () => catalog.sprites.find((sprite) => sprite.id === avatar.currentId)?.expression,
     generate: avatarClickGenerator({
       url: rt.inferenceUrl,
@@ -3959,6 +3960,12 @@ async function initializeDesktop() {
     },
   });
 
+  // The interface is ready as soon as the gateway answers, while the local model
+  // may still be warming up. Automatic work waits for both.
+  function backendIdle() {
+    return backendState.phase === 'ready' && !backendPromise;
+  }
+
   let remoteGatewayStarted = false;
   async function connectBackend({ preload = true } = {}) {
     if (voiceTraining.busy()) return;
@@ -4009,11 +4016,15 @@ async function initializeDesktop() {
               voiceReady: voice.ready,
               warmMemory: skillEnabled('capri.owner-memory'),
               preload,
-              onStage: (key, status) =>
-                status === 'running' ? startup.begin(key) : startup.end(key, status === 'failed'),
+              onStage: (key, status) => {
+                if (status === 'running') return startup.begin(key);
+                startup.end(key, status === 'failed');
+                if (key === 'core' && status === 'ready' && !shuttingDown)
+                  setBackend('ready', 'Ready');
+              },
             },
           );
-        if (!shuttingDown) setBackend('ready', 'Ready');
+        if (!shuttingDown && backendState.phase !== 'ready') setBackend('ready', 'Ready');
       } catch (error) {
         console.error('Core startup failed:', error.code ?? '', error.message);
         if (!shuttingDown && sleepService.phase !== 'sleeping') {
@@ -7929,7 +7940,7 @@ async function initializeDesktop() {
         currentChatTask ||
         chat.active ||
         visualTurn ||
-        (requireBackend && backendState.phase !== 'ready')
+        (requireBackend && !backendIdle())
       )
         throw new Error('Wait for the current reply to finish.');
     };
@@ -8046,7 +8057,7 @@ async function initializeDesktop() {
       fetchImpl: (url, options) =>
         rt.remote.enabled ? inferenceApi.localFetch(url, options) : fetch(url, options),
       prepare: async (signal) => {
-        if (backendState.phase !== 'ready') throw new Error('Wait for Capri to connect.');
+        if (!backendIdle()) throw new Error('Wait for Capri to connect.');
         if (!rt.remote.enabled)
           await ensureLanguageModelReady(
             {
@@ -8513,7 +8524,7 @@ async function initializeDesktop() {
     handle('capri:attachment-send', (value, { frame }) => {
       skillSettings.require('capri.attachment-viewer');
       const input = thinkingInput(value);
-      if (shuttingDown || backendState.phase !== 'ready' || currentChatTask || chat.active)
+      if (shuttingDown || !backendIdle() || currentChatTask || chat.active)
         throw new Error('The conversation is busy');
       const attachments = attachmentDrafts.take(value.attachmentIds, frame, {
         includeMetadata: true,
@@ -8859,8 +8870,7 @@ async function initializeDesktop() {
       screenshots,
       openPath: (file) => shell.openPath(file),
       validImage: (bytes) => !nativeImage.createFromBuffer(bytes).isEmpty(),
-      canSubmit: () =>
-        !shuttingDown && backendState.phase === 'ready' && !currentChatTask && !chat.active,
+      canSubmit: () => !shuttingDown && backendIdle() && !currentChatTask && !chat.active,
       getVisualTurn: () => visualTurn,
       cancelVisual,
       submitSnapshot,
@@ -10096,6 +10106,7 @@ async function initializeDesktop() {
                   chat.active ||
                   initiative.active ||
                   avatarClickReactions?.active ||
+                  backendPromise ||
                   backendState.phase === 'starting',
               ),
           );

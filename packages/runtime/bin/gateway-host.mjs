@@ -10,6 +10,17 @@ const name = process.argv[2];
 if (!name || !/^[a-z0-9-]+$/i.test(name)) throw new Error('Invalid Gateway host name');
 const stopFile = path.join(root, 'data/run', `${name}.stop`);
 if (existsSync(stopFile)) unlinkSync(stopFile);
+const env = {
+  ...process.env,
+  OPENCLAW_GATEWAY_HOST_LIFELINE: 'stdin',
+  OPENCLAW_NO_RESPAWN: '1',
+};
+// OpenClaw keeps its compiled modules in TEMP (.runtime/tmp) and prunes them itself.
+// Without that cache, every launch compiles the whole gateway again. The cost is
+// some extra memory for the serialized code while the gateway runs.
+delete env.NODE_DISABLE_COMPILE_CACHE;
+// An inherited folder would make OpenClaw respawn itself outside the stdin lifeline.
+delete env.NODE_COMPILE_CACHE;
 const child = spawn(
   process.execPath,
   [
@@ -25,13 +36,7 @@ const child = spawn(
   ],
   {
     cwd: root,
-    env: {
-      ...process.env,
-      // Node retains serialized module code in the long-lived gateway and its workers.
-      NODE_DISABLE_COMPILE_CACHE: '1',
-      OPENCLAW_GATEWAY_HOST_LIFELINE: 'stdin',
-      OPENCLAW_NO_RESPAWN: '1',
-    },
+    env,
     windowsHide: true,
     stdio: ['pipe', 'inherit', 'inherit'],
   },
